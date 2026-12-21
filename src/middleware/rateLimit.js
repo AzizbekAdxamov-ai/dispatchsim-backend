@@ -70,6 +70,18 @@ export const chatLimiter = rateLimit({
   legacyHeaders: false,
 })
 
+// Broker voice: each line is a paid provider call, so this counts per
+// signed-in user, not per IP -- a classroom behind one school NAT must not
+// share ten lines a minute.
+export const voiceLimiter = rateLimit({
+  windowMs: ONE_MINUTE_MS,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.auth?.userId ?? req.ip,
+  handler: (req, res, next) => next(new AppError('RATE_LIMITED')),
+})
+
 // /ops/*: the scheduler calls these about once a day, so 30/minute per IP
 // never touches it and still caps anyone guessing the secret.
 export const opsLimiter = rateLimit({

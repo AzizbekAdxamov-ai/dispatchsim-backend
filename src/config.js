@@ -224,6 +224,19 @@ const isProd = nodeEnv === 'production'
 // node-cron -- i.e. serverless.
 const opsTickSecret = process.env.OPS_TICK_SECRET || ''
 
+// Spoken broker lines. Off unless BROKER_VOICE_ENABLED is exactly "true":
+// with it off, /voice answers 404 like any unknown path, the chat shows no
+// button, and nothing reaches a paid provider. Anything other than "true"
+// (a typo, "1", "yes") reads as off -- the safe side for a switch that
+// spends money.
+const brokerVoiceEnabled = (process.env.BROKER_VOICE_ENABLED ?? '').trim().toLowerCase() === 'true'
+const brokerVoiceModel = (process.env.BROKER_VOICE_MODEL ?? '').trim() || 'google/gemini-2.5-flash-tts'
+const brokerVoiceBaseUrl = ((process.env.BROKER_VOICE_BASE_URL ?? '').trim() || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')
+// The key is only read here. Without one, /voice/speak reports the voice as
+// unavailable instead of failing at import time, so the rest of the app runs
+// unchanged on a machine that has no voice key.
+const brokerVoiceApiKey = (process.env.OPENROUTER_API_KEY ?? process.env.CHAT_API_KEY ?? '').trim()
+
 export default {
   databaseUrl,
   opsTickSecret,
@@ -245,4 +258,8 @@ export default {
   chatDriverVision: chatDriverVision === 'on',
   chatDriverFallbackModel: chatDriverFallbackModel === '' ? null : chatDriverFallbackModel,
   chatBrokerFallbackModel: chatBrokerFallbackModel === '' ? null : chatBrokerFallbackModel,
+  brokerVoiceEnabled,
+  brokerVoiceModel,
+  brokerVoiceBaseUrl,
+  brokerVoiceApiKey,
 }

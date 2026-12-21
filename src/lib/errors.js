@@ -61,6 +61,10 @@ export const ERROR_CODES = {
   CHAT_DAILY_LIMIT:       { status: 429, message: 'Daily message limit reached, try again tomorrow' },
   CHAT_PROVIDER_BUSY:     { status: 503, message: 'The chat provider is busy right now. Try again later.' },
   CHAT_UNAVAILABLE:       { status: 503, message: 'The broker cannot be reached right now' },
+  // The optional spoken line. Reads are text first: a failed voice never
+  // stops the conversation, it only greys one button.
+  BROKER_VOICE_UNAVAILABLE: { status: 503, message: 'The voice is not available right now' },
+  VOICE_LINE_TOO_LONG:    { status: 400, message: 'That line is too long to speak' },
   // The same outage, said about the right person. Reusing the broker's
   // wording in the driver chat would put a message on screen about someone
   // the dispatcher is not talking to.
