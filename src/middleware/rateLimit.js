@@ -72,10 +72,12 @@ export const chatLimiter = rateLimit({
 
 // Broker voice: each line is a paid provider call, so this counts per
 // signed-in user, not per IP -- a classroom behind one school NAT must not
-// share ten lines a minute.
+// share one budget. A phone call speaks a reply sentence by sentence, so a
+// single conversation can need more than ten lines a minute; 30 still caps
+// a stuck client far below a paid runaway.
 export const voiceLimiter = rateLimit({
   windowMs: ONE_MINUTE_MS,
-  limit: 10,
+  limit: 30,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   keyGenerator: (req) => req.auth?.userId ?? req.ip,
