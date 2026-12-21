@@ -230,7 +230,10 @@ const opsTickSecret = process.env.OPS_TICK_SECRET || ''
 // (a typo, "1", "yes") reads as off -- the safe side for a switch that
 // spends money.
 const brokerVoiceEnabled = (process.env.BROKER_VOICE_ENABLED ?? '').trim().toLowerCase() === 'true'
-const brokerVoiceModel = (process.env.BROKER_VOICE_MODEL ?? '').trim() || 'google/gemini-2.5-flash-tts'
+// Mistral Voxtral is the default: it publishes every voice id used in
+// voices.config.js, and its mood variants work by voice selection. Gemini
+// stays selectable through BROKER_VOICE_MODEL when its credits allow.
+const brokerVoiceModel = (process.env.BROKER_VOICE_MODEL ?? '').trim() || 'mistralai/voxtral-mini-tts-3-0'
 const brokerVoiceBaseUrl = ((process.env.BROKER_VOICE_BASE_URL ?? '').trim() || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')
 // The key is only read here. Without one, /voice/speak reports the voice as
 // unavailable instead of failing at import time, so the rest of the app runs

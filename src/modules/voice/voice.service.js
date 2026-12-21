@@ -58,7 +58,7 @@ export async function speak({ text, characterKey, mood } = {}) {
   const formats = MODEL_FORMATS[model]
   if (!formats) throw new AppError('BROKER_VOICE_UNAVAILABLE')
 
-  const { voice, instructions } = voiceFor(model, characterKey)
+  const { voice, instructions } = voiceFor(model, characterKey, mood)
   const delivery = MODELS_WITH_INSTRUCTIONS.includes(model) ? `${instructions}${moodLine(mood)}` : null
 
   const key = keyFor([model, voice ?? '-', delivery ?? '-', formats.format, line])

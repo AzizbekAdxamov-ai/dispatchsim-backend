@@ -23,7 +23,7 @@ const realFetch = globalThis.fetch.bind(globalThis)
 let fetchCalls = 0
 globalThis.fetch = async () => {
   fetchCalls += 1
-  return new Response(AUDIO, { status: 200, headers: { 'content-type': 'audio/wav' } })
+  return new Response(AUDIO, { status: 200, headers: { 'content-type': 'audio/mpeg' } })
 }
 
 async function post(body, { auth = true } = {}) {
@@ -66,7 +66,8 @@ test('a signed-in caller gets base64 audio back', async () => {
   const before = fetchCalls
   const { status, body } = await post({ text: 'I can do twenty-four hundred.', characterKey: 'veteran' })
   assert.equal(status, 200)
-  assert.equal(body.mimeType, 'audio/wav')
+  assert.equal(body.mimeType, 'audio/mpeg')
+  assert.equal(body.voice, 'en_paul_cheerful')
   assert.equal(Buffer.from(body.audioBase64, 'base64').length, AUDIO.length)
   assert.equal(fetchCalls, before + 1)
 })

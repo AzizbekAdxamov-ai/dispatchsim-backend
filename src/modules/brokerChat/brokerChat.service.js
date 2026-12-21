@@ -29,6 +29,7 @@ import {
   EXPIRY_WARNING_MINUTES, NOTICE_WARN, NOTICE_COVERED, heldByThis,
 } from './postingHold.js'
 import { buildBrokerContext } from './brokerContext.js'
+import { characterKeyForPersona } from '../voice/voices.config.js'
 import * as repo from './brokerChat.repository.js'
 import { talkFacts } from '../../constants/freightTerms.js'
 import { replyDelaySec, rateConAmount } from './replyTiming.js'
@@ -169,6 +170,10 @@ export async function getThread({ conversationId, userId }, { deps = DEFAULT_DEP
       name: posting.name,
       contactName: posting.contactName,
       mcNumber: posting.mcNumber,
+      // Which of the fixed broker characters this person is. The voice layer
+      // reads it, so the dispatcher hears the broker they are reading. A
+      // missing persona falls back to the default character there.
+      characterKey: characterKeyForPersona(posting.persona),
     },
     // What the dispatcher has said, as facts: trade words used and the
     // before-booking points raised (src/constants/freightTerms.js).
