@@ -123,6 +123,7 @@ export async function openConversation({ postingId, userId }) {
 // Rate confirmations are documents and the call log is a marker, not things
 // anyone said. Said on a call or typed, a line counts the same (channel is
 // deliberately not read here).
+const PHONE_TAG_LEAD = /^\s*\[phone\]\s*/i
 const NOT_TALK = Object.freeze(['rate_con', 'call_log'])
 
 // The dispatcher's words in a thread, typed or spoken.
@@ -408,7 +409,9 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
   try {
     // The contact's own name as a leading "Devin:" is removed before any
     // check or save -- see src/lib/speakerLabel.js.
-    const clean = (t) => stripSpeakerLabel(t, posting.contactName)
+    // The history marks phone lines "[phone] "; a model may copy the mark, so it is dropped
+    // from every reply before any check or save, on both channels.
+    const clean = (t) => stripSpeakerLabel(t, posting.contactName).replace(PHONE_TAG_LEAD, '')
     reply = clean(await deps.chatText({
       messages: buildMessages({ systemPrompt, history, newMessage: text, negotiation: decision }),
       config,
@@ -518,7 +521,7 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
   const finalReply = reply.trim() || FALLBACK_REPLY
   const written = await deps.repo.completeChatTurn({
     conversationId, userId, revision: turnConversation.negotiationRevision, decision, reply: finalReply, channel,
-    delaySec: replyDelaySec, paperDelaySec: replyDelaySec,
+    delaySec: replyDelaySec, paperDelaySec: brokerReplyDelaySec(posting.creditRating),
     paperRate: decision.issuePaper ? rateConAmount(decision.state.agreed, posting.creditRating, { minRate: posting.distanceMi }) : null,
     paperStops: decision.issuePaper ? stopsFor(posting) : null,
   })

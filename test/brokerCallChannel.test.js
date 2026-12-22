@@ -122,3 +122,46 @@ test('call_log rows are not read as anything said', async () => {
   const system = t.calls[0].messages.map((m) => m.content).join('\n')
   assert.ok(!system.includes('Phone call ·'))
 })
+
+test('two quick endCall reports leave exactly one call log row', async () => {
+  const t = setup()
+  const a = await endCall({ ...ids, seconds: 40 }, { deps: t.deps })
+  const b = await endCall({ ...ids, seconds: 40 }, { deps: t.deps })
+  assert.equal(b.message.id, a.message.id)
+  assert.equal(t.fake.state.messages.filter((m) => m.kind === 'call_log').length, 1)
+  // A new call line after it means a new call: a second row is allowed.
+  await sendCallTurn({ ...ids, text: 'Hello again.' }, { deps: t.deps })
+  await endCall({ ...ids, seconds: 5 }, { deps: t.deps })
+  assert.equal(t.fake.state.messages.filter((m) => m.kind === 'call_log').length, 2)
+})
+
+test('a call log with a rate in it does not move the settled basis', async () => {
+  const { settledRateBasis, pendingBasisAskUsd } = await import('../src/modules/brokerChat/negotiation.js')
+  const posting = fakePosting({ rateBasis: 'split', fuelSurchargeUsd: 300 })
+  const thread = [
+    { role: 'dispatcher', kind: 'call_log', content: 'Phone call · 1:00 · rate agreed $2,450' },
+    { role: 'dispatcher', kind: 'text', content: 'ok' },
+  ]
+  assert.equal(settledRateBasis(thread, posting), settledRateBasis(thread.slice(1), posting))
+  assert.equal(pendingBasisAskUsd(thread, posting), pendingBasisAskUsd(thread.slice(1), posting))
+})
+
+test('a [phone] mark the model copies is stripped before saving, on both channels', async () => {
+  for (const channel of ['call', 'chat']) {
+    const t = setup({ reply: '[phone] Still open. Where is your truck?' })
+    if (channel === 'call') await sendCallTurn({ ...ids, text: 'Is it open?' }, { deps: t.deps })
+    else await sendMessage({ ...ids, text: 'Is it open?' }, { deps: t.deps })
+    assert.equal(t.fake.state.messages.at(-1).content, 'Still open. Where is your truck?')
+  }
+})
+
+test('on a call the paper keeps the chat delay rule (only the reply delay is forced to 0)', async () => {
+  const t = setup()
+  let seen
+  const orig = t.fake.repo.completeChatTurn
+  t.fake.repo.completeChatTurn = async (a) => { seen = a; return orig(a) }
+  await sendCallTurn({ ...ids, text: 'Hello.' }, { deps: t.deps })
+  assert.equal(seen.delaySec, 0)
+  const { brokerReplyDelaySec } = await import('../src/modules/brokerChat/replyTiming.js')
+  assert.equal(seen.paperDelaySec, brokerReplyDelaySec('A'))
+})

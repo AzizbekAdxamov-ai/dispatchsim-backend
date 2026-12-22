@@ -98,6 +98,17 @@ export const callTurnLimiter = rateLimit({
   handler: (req, res, next) => next(new AppError('RATE_LIMITED')),
 })
 
+// Call end: a hang-up reports once, but pagehide and beforeunload can repeat
+// it. Its own counter so reports never eat the turn allowance.
+export const callEndLimiter = rateLimit({
+  windowMs: ONE_MINUTE_MS,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.auth?.userId ?? req.ip,
+  handler: (req, res, next) => next(new AppError('RATE_LIMITED')),
+})
+
 // /ops/*: the scheduler calls these about once a day, so 30/minute per IP
 // never touches it and still caps anyone guessing the secret.
 export const opsLimiter = rateLimit({

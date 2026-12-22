@@ -180,6 +180,10 @@ export function makeFakeBrokerRepo({
       return exchange(text, line, channel)
     },
     async addCallLog(conversationId, content) {
+      // Same rule as the SQL: a call_log under 20 s old with no call line after it is reused.
+      const lastLog = messages.findLastIndex((m) => m.kind === 'call_log')
+      if (lastLog >= 0 && Date.now() - new Date(messages[lastLog].deliverAt).getTime() < 20000
+        && !messages.slice(lastLog + 1).some((m) => m.channel === 'call')) return { ...messages[lastLog] }
       const row = { id: `m${++seq}`, role: 'dispatcher', content, kind: 'call_log', channel: 'chat', deliverAt: new Date().toISOString() }
       messages.push(row)
       return { ...row }

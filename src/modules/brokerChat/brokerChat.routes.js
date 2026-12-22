@@ -6,7 +6,7 @@
 import { Router } from 'express'
 import { requireAuth } from '../../middleware/requireAuth.js'
 import { requireRole } from '../../middleware/requireRole.js'
-import { chatLimiter, bookLimiter, pdfLimiter, callTurnLimiter } from '../../middleware/rateLimit.js'
+import { chatLimiter, bookLimiter, pdfLimiter, callTurnLimiter, callEndLimiter } from '../../middleware/rateLimit.js'
 import { requireVoiceEnabled } from '../../middleware/requireVoiceEnabled.js'
 import * as controller from './brokerChat.controller.js'
 
@@ -28,7 +28,7 @@ router.post('/loads/:loadId/cancel', controller.cancelBookingForLoad)
 router.get('/:id', controller.getThread)
 router.post('/:id/messages', chatLimiter, controller.sendMessage)
 router.post('/:id/call/turn', callTurnLimiter, controller.callTurn)
-router.post('/:id/call/end', controller.callEnd)
+router.post('/:id/call/end', callEndLimiter, controller.callEnd)
 router.post('/:id/agree', controller.agreeRate)
 router.post('/:id/accept', bookLimiter, controller.acceptRateCon)
 router.get('/:id/rate-confirmation.pdf', controller.rateConfirmation)

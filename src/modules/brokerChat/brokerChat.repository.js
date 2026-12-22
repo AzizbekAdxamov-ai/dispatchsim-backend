@@ -469,15 +469,35 @@ export async function completeChatTurn({ conversationId, userId, revision, decis
 // The one visible trace of a phone call: a system row in the chat thread
 // ("Phone call · 3:12"). Not talk and not a model turn, so it costs no
 // provider request (0) and every fact reader skips kind 'call_log'.
-export async function addCallLog(conversationId, content) {
-  const result = await query(
-    `INSERT INTO broker_messages (conversation_id, role, content, kind, channel, provider_requests, created_at, deliver_at)
-     VALUES ($1, 'dispatcher', $2, 'call_log', 'chat', 0, clock_timestamp(), clock_timestamp())
-     RETURNING id, role, content, kind, channel, created_at AS "createdAt"`,
-    [conversationId, content],
-  )
-  await query('UPDATE broker_conversations SET updated_at = now() WHERE id = $1', [conversationId])
-  return result.rows[0]
+//
+// Idempotent: hang up, pagehide and beforeunload can all report the same call.
+// If the newest call_log is under CALL_LOG_DEDUPE_SEC old and no call-channel
+// line is newer than it, that row is returned instead of a second one. The
+// conversation row is locked so two simultaneous reports cannot both insert.
+export const CALL_LOG_DEDUPE_SEC = 20
+export async function addCallLog(conversationId, content, { run = withTransaction } = {}) {
+  return run(async (client) => {
+    await client.query('SELECT id FROM broker_conversations WHERE id = $1 FOR UPDATE', [conversationId])
+    const existing = await client.query(
+      `SELECT l.id, l.role, l.content, l.kind, l.channel, l.created_at AS "createdAt"
+         FROM broker_messages l
+        WHERE l.conversation_id = $1 AND l.kind = 'call_log'
+          AND l.created_at > clock_timestamp() - make_interval(secs => $2)
+          AND NOT EXISTS (SELECT 1 FROM broker_messages c WHERE c.conversation_id = $1
+                            AND c.channel = 'call' AND c.created_at > l.created_at)
+        ORDER BY l.created_at DESC LIMIT 1`,
+      [conversationId, CALL_LOG_DEDUPE_SEC],
+    )
+    if (existing.rows[0]) return existing.rows[0]
+    const result = await client.query(
+      `INSERT INTO broker_messages (conversation_id, role, content, kind, channel, provider_requests, created_at, deliver_at)
+       VALUES ($1, 'dispatcher', $2, 'call_log', 'chat', 0, clock_timestamp(), clock_timestamp())
+       RETURNING id, role, content, kind, channel, created_at AS "createdAt"`,
+      [conversationId, content],
+    )
+    await client.query('UPDATE broker_conversations SET updated_at = now() WHERE id = $1', [conversationId])
+    return result.rows[0]
+  })
 }
 
 // Has the rate confirmation actually landed in the thread yet? Accepting

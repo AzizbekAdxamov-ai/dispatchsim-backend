@@ -487,7 +487,7 @@ export function lastCarrierAskUsd(texts, posting, settledBasis = null) {
 // The figure the dispatcher gave that the broker then asked "total or linehaul
 // plus fuel?" about, when the newest dispatcher message is the answer to it.
 export function pendingBasisAskUsd(thread, posting) {
-  const said = (thread ?? []).filter((message) => message.kind !== 'rate_con')
+  const said = (thread ?? []).filter((message) => message.kind !== 'rate_con' && message.kind !== 'call_log')
   if (said.at(-1)?.role === 'dispatcher') said.pop()
   const question = said.at(-1)
   if (question?.role !== 'broker' || !BASIS_QUESTION.test(question.content ?? '')) return null
@@ -504,7 +504,7 @@ export function pendingBasisAskUsd(thread, posting) {
 const MONEY_FIGURE = /\d[\d,]{2,}|\d+k\b/i
 export function settledRateBasis(thread, posting) {
   if (posting?.rateBasis !== SPLIT_RATE) return null
-  const said = (thread ?? []).filter((message) => message.kind !== 'rate_con')
+  const said = (thread ?? []).filter((message) => message.kind !== 'rate_con' && message.kind !== 'call_log')
   if (said.at(-1)?.role === 'dispatcher') said.pop()
   for (let i = said.length - 1; i >= 0; i -= 1) {
     const message = said[i]
