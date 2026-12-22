@@ -105,10 +105,10 @@ test('an unknown character is refused rather than spoken in a default costume', 
   assert.equal(status, 400)
 })
 
-// A call speaks a reply one sentence at a time, so the ceiling is 30 a
-// minute per user, not 10.
-test('a thirty-first line in a minute is rate limited', async () => {
-  for (let i = 0; i < 30; i += 1) {
+// A call speaks a greeting, fillers and a reply sentence by sentence, so the
+// ceiling is 60 a minute per user.
+test('a sixty-first line in a minute is rate limited', async () => {
+  for (let i = 0; i < 60; i += 1) {
     const { status } = await post({ text: `Line number ${i}.` })
     assert.equal(status, 200)
   }

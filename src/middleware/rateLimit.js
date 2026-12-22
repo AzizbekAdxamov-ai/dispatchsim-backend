@@ -72,10 +72,24 @@ export const chatLimiter = rateLimit({
 
 // Broker voice: each line is a paid provider call, so this counts per
 // signed-in user, not per IP -- a classroom behind one school NAT must not
-// share one budget. A phone call speaks a reply sentence by sentence, so a
-// single conversation can need more than ten lines a minute; 30 still caps
-// a stuck client far below a paid runaway.
+// share one budget. A phone call speaks the greeting, two filler clips and
+// one to three sentences per turn, so one conversation can need many lines a
+// minute; 60 still caps a stuck client far below a paid runaway (the cost
+// ceiling is double what it was at 30).
 export const voiceLimiter = rateLimit({
+  windowMs: ONE_MINUTE_MS,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => req.auth?.userId ?? req.ip,
+  handler: (req, res, next) => next(new AppError('RATE_LIMITED')),
+})
+
+// Phone turns: each is a model call that also spends the shared daily chat
+// budget, so it has its own per-user counter, separate from typed chat and
+// from voice. A spoken exchange is one turn every few seconds; 30 a minute
+// leaves room for barge-in restarts and stops a stuck recognizer loop.
+export const callTurnLimiter = rateLimit({
   windowMs: ONE_MINUTE_MS,
   limit: 30,
   standardHeaders: 'draft-7',

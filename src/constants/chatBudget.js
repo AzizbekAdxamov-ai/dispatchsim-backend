@@ -122,6 +122,17 @@ export function isGroq(baseUrl) {
 // and stops, and is charged for three sentences.
 export const CHAT_REPLY_TOKENS = 220
 
+// A phone line is one or two spoken sentences (20 words), so the reply
+// itself is a fraction of a typed one. The thinking allowance stays whatever
+// the reasoning cap says; this is only the total sent for a call turn.
+// CHAT_CALL_MAX_TOKENS overrides it, like CHAT_MAX_TOKENS does for chat.
+export const CALL_REPLY_TOKENS = 80
+export function callMaxTokens() {
+  const override = Number(process.env.CHAT_CALL_MAX_TOKENS)
+  if (Number.isInteger(override) && override > 0) return override
+  return CALL_REPLY_TOKENS * 4 // 320: room for a short think plus the 20-word line
+}
+
 // How long one chat request may take before it is abandoned. Measured live
 // on 2026-11-04: a single request took 2.5 s at most and 1.2 s on average, so
 // 15 s is about 6x the worst seen. A turn can send up to 4 requests (reply,

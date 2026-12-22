@@ -70,7 +70,7 @@ export const BROKER_REPLIES_SQL = `SELECT c.id AS "conversationId", p.broker,
        JOIN LATERAL (
               SELECT m.id, m.role, m.created_at
                 FROM broker_messages m
-               WHERE m.conversation_id = c.id AND m.deliver_at <= now()
+               WHERE m.conversation_id = c.id AND m.deliver_at <= now() AND m.channel = 'chat'
                ORDER BY m.deliver_at DESC, m.created_at DESC, m.id DESC
                LIMIT 1
             ) last ON true

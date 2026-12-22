@@ -391,8 +391,9 @@ export async function chatJson({ system, user, config }) {
 // `onAttempt` hears about every request, numbered across the whole call
 // (primary, fallback, second try). `cause` is why the call was made at all:
 // 'first', or 'regenerate' when the caller is asking again for a bad reply.
-export async function chatText({ messages, config, temperature = 0.9, maxTokens = chatMaxTokens(), onRetry = null, onRequest = null, onModel = null, onAttempt = null, beforeRequest = null, cause = 'first', timeoutMs = CHAT_REQUEST_TIMEOUT_MS }) {
-  const cap = chatReasoningCap(config.baseUrl)
+export async function chatText({ messages, config, temperature = 0.9, maxTokens = chatMaxTokens(), onRetry = null, onRequest = null, onModel = null, onAttempt = null, beforeRequest = null, cause = 'first', timeoutMs = CHAT_REQUEST_TIMEOUT_MS, reasoningCap }) {
+  // undefined = the chat's own cap; a phone turn passes 'off' (or null) to think less.
+  const cap = reasoningCap === undefined ? chatReasoningCap(config.baseUrl) : reasoningCap
   // Only a caller that explicitly supplied a different model uses this
   // path. A short throttle is specific to the model, so it switches. A
   // proved daily cap switches only where the provider counts it per model

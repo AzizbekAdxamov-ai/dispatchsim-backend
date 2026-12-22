@@ -66,7 +66,7 @@ test('the broker cap is the minute minus the thread poll', () => {
 // polls. If BrokerChat.jsx changes its interval, this fails and says where.
 test('the thread poll it subtracts is the one the broker page uses', () => {
   const page = readFileSync(join(root, '..', 'frontend', 'src', 'pages', 'BrokerChat.jsx'), 'utf8')
-  const m = page.match(/useResource\(fetchThread,[^)]*pollMs:\s*(\d+)/)
+  const m = page.match(/useResource\(fetchThread,[^)]*pollMs:\s*(?:callActive \? 0 : )?(\d+)/)
   assert.ok(m, 'BrokerChat.jsx no longer polls the thread with useResource(fetchThread, ..., { pollMs })')
   assert.equal(Number(m[1]) / 1000, BROKER_THREAD_POLL_SEC)
 })

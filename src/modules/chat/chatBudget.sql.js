@@ -46,7 +46,7 @@ export const DAILY_USAGE_SQL = `
     SELECT c.user_id, m.provider_requests, false
       FROM broker_messages m
       JOIN broker_conversations c ON c.id = m.conversation_id
-     WHERE m.role = 'dispatcher'
+     WHERE m.role = 'dispatcher' AND m.kind <> 'call_log'
        AND m.created_at >= date_trunc('day', now())
        AND $2::text IN ('both', 'broker')
     UNION ALL
