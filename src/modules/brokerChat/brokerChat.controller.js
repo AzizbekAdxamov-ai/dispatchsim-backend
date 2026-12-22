@@ -5,6 +5,8 @@ import {
   postingIdSchema,
   sendMessageSchema,
   agreeRateSchema,
+  callTurnSchema,
+  callEndSchema,
 } from './brokerChat.schemas.js'
 import { loadIdSchema } from '../loads/loads.schemas.js'
 import * as service from './brokerChat.service.js'
@@ -41,6 +43,23 @@ export async function sendMessage(req, res) {
   const conversationId = conversationIdSchema.parse(req.params.id)
   const { text } = sendMessageSchema.parse(req.body)
   const result = await service.sendMessage({ conversationId, userId: req.auth.userId, text })
+  res.status(201).json(result)
+}
+
+// POST /broker-chat/:id/call/turn -- one spoken line; answered in full (the
+// provider is not streamed: the reply filters need the whole text).
+export async function callTurn(req, res) {
+  const conversationId = conversationIdSchema.parse(req.params.id)
+  const { text } = callTurnSchema.parse(req.body)
+  const result = await service.sendCallTurn({ conversationId, userId: req.auth.userId, text })
+  res.status(200).json(result)
+}
+
+// POST /broker-chat/:id/call/end -- the call is over; one line goes in the chat.
+export async function callEnd(req, res) {
+  const conversationId = conversationIdSchema.parse(req.params.id)
+  const { seconds } = callEndSchema.parse(req.body)
+  const result = await service.endCall({ conversationId, userId: req.auth.userId, seconds })
   res.status(201).json(result)
 }
 

@@ -675,7 +675,7 @@ export function buildBrokerSystemPrompt({ broker, posting, carrier = null, now =
 export function buildMessages({ systemPrompt, history, newMessage, negotiation = null }) {
   return [
     { role: 'system', content: systemPrompt },
-    ...history.filter((m) => m.kind !== 'rate_con' && (!negotiation || m.role === 'dispatcher' || m.role === 'user')).map((m) => ({
+    ...history.filter((m) => m.kind !== 'rate_con' && m.kind !== 'call_log' && (!negotiation || m.role === 'dispatcher' || m.role === 'user')).map((m) => ({
       role: m.role === 'broker' ? 'assistant' : 'user',
       content: m.content,
     })),

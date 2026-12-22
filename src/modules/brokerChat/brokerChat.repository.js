@@ -92,7 +92,7 @@ export async function getConversation(conversationId, userId) {
 // second window cannot skip it.
 export async function listMessages(conversationId) {
   const result = await query(
-    `SELECT m.id, m.role, m.content, m.kind, m.created_at AS "createdAt", m.voided_at AS "voidedAt",
+    `SELECT m.id, m.role, m.content, m.kind, m.channel, m.created_at AS "createdAt", m.voided_at AS "voidedAt",
             -- The paper's own figures, only on a rate con that has arrived (deliver_at
             -- below) and was not voided: the dispatcher reads them on the card.
             CASE WHEN m.kind = 'rate_con' AND m.voided_at IS NULL THEN c.rate_con_rate_usd END AS "rateConRateUsd",
@@ -208,10 +208,10 @@ export async function listConversations(userId) {
             -- looks up in Broker Check; a thread list that prints it hands
             -- back exactly what the board stopped giving away.
             (SELECT content FROM broker_messages m
-              WHERE m.conversation_id = c.id AND m.deliver_at <= now()
+              WHERE m.conversation_id = c.id AND m.deliver_at <= now() AND m.channel = 'chat'
               ORDER BY m.deliver_at DESC LIMIT 1) AS "lastMessage",
             (SELECT count(*)::int FROM broker_messages m
-              WHERE m.conversation_id = c.id AND m.deliver_at <= now()) AS "messageCount",
+              WHERE m.conversation_id = c.id AND m.deliver_at <= now() AND m.channel = 'chat') AS "messageCount",
             EXISTS (SELECT 1 FROM broker_messages m
                      WHERE m.conversation_id = c.id AND m.deliver_at > now()) AS "awaitingReply"
        FROM broker_conversations c
@@ -399,7 +399,7 @@ export async function deliverExpiryNotice(conversationId, kind, line) {
   })
 }
 
-export async function beginChatTurn(conversationId, userId, text) {
+export async function beginChatTurn(conversationId, userId, text, { channel = 'chat' } = {}) {
   return withTransaction(async (client) => {
     const conversation = await lockedConversation(client, conversationId, userId)
     const intent = chatIntent(text, { rateBasis: conversation.postingRateBasis, fuelSurchargeUsd: conversation.postingFuelSurchargeUsd })
@@ -422,13 +422,13 @@ export async function beginChatTurn(conversationId, userId, text) {
     }
     // Superseded pending prose must not say a previous rate was accepted after a hold.
     await client.query("DELETE FROM broker_messages WHERE conversation_id = $1 AND role = 'broker' AND kind = 'text' AND deliver_at > now()", [conversationId])
-    const message = await client.query(`INSERT INTO broker_messages (conversation_id, role, content)
-      VALUES ($1, 'dispatcher', $2) RETURNING id, role, content, kind, created_at AS "createdAt"`, [conversationId, text])
+    const message = await client.query(`INSERT INTO broker_messages (conversation_id, role, content, channel)
+      VALUES ($1, 'dispatcher', $2, $3) RETURNING id, role, content, kind, created_at AS "createdAt"`, [conversationId, text, channel])
     return { conversation: { ...conversation, negotiationRevision: updated.rows[0].negotiation_revision }, dispatcherMessage: message.rows[0] }
   })
 }
 
-export async function completeChatTurn({ conversationId, userId, revision, decision, reply, delaySec, paperDelaySec, paperRate, paperStops = null }) {
+export async function completeChatTurn({ conversationId, userId, revision, decision, reply, delaySec, paperDelaySec, paperRate, paperStops = null, channel = 'chat' }) {
   return withTransaction(async (client) => {
     const conversation = await lockedConversation(client, conversationId, userId)
     if (conversation.negotiationRevision !== revision) return false
@@ -449,17 +449,54 @@ export async function completeChatTurn({ conversationId, userId, revision, decis
     [conversationId, userId, s.offer, s.agreed, s.stage, s.recipient, s.pushes, s.bestCounterUsed, decision.issuePaper, paperRate, decision.invalidatePaper,
       paperQuote?.rateBasis ?? null, paperQuote?.fuelSurchargeUsd ?? null, s.pendingClose ?? null,
       paperStops ? JSON.stringify(paperStops) : null])
-    await client.query(`INSERT INTO broker_messages (conversation_id, role, content, deliver_at)
-      VALUES ($1, 'broker', $2, now() + make_interval(secs => $3))`, [conversationId, reply, delaySec])
+    await client.query(`INSERT INTO broker_messages (conversation_id, role, content, deliver_at, channel)
+      VALUES ($1, 'broker', $2, now() + make_interval(secs => $3), $4)`, [conversationId, reply, delaySec, channel])
     if (decision.issuePaper) {
       // Conversation lock + existence check make retries and duplicate email sends idempotent.
+      // The paper lands at now() when there is no delay (BROKER_REPLY_DELAY
+      // off): Azizbek, 2026-12-25. It used to be forced at least a second
+      // behind the reply, which read as a wait that no longer exists.
       await client.query(`INSERT INTO broker_messages (conversation_id, role, content, kind, deliver_at)
         SELECT $1, 'broker', 'Rate confirmation attached. Please review the details before signing.', 'rate_con',
           now() + make_interval(secs => $2)
         WHERE NOT EXISTS (SELECT 1 FROM broker_messages WHERE conversation_id = $1 AND kind = 'rate_con' AND voided_at IS NULL)`,
-      [conversationId, delaySec + Math.max(1, paperDelaySec)])
+      [conversationId, delaySec + Math.max(0, paperDelaySec)])
     }
     return true
+  })
+}
+
+// The one visible trace of a phone call: a system row in the chat thread
+// ("Phone call · 3:12"). Not talk and not a model turn, so it costs no
+// provider request (0) and every fact reader skips kind 'call_log'.
+//
+// Idempotent: hang up, pagehide and beforeunload can all report the same call.
+// If the newest call_log is under CALL_LOG_DEDUPE_SEC old and no call-channel
+// line is newer than it, that row is returned instead of a second one. The
+// conversation row is locked so two simultaneous reports cannot both insert.
+export const CALL_LOG_DEDUPE_SEC = 20
+export async function addCallLog(conversationId, content, { run = withTransaction } = {}) {
+  return run(async (client) => {
+    await client.query('SELECT id FROM broker_conversations WHERE id = $1 FOR UPDATE', [conversationId])
+    const existing = await client.query(
+      `SELECT l.id, l.role, l.content, l.kind, l.channel, l.created_at AS "createdAt"
+         FROM broker_messages l
+        WHERE l.conversation_id = $1 AND l.kind = 'call_log'
+          AND l.created_at > clock_timestamp() - make_interval(secs => $2)
+          AND NOT EXISTS (SELECT 1 FROM broker_messages c WHERE c.conversation_id = $1
+                            AND c.channel = 'call' AND c.created_at > l.created_at)
+        ORDER BY l.created_at DESC LIMIT 1`,
+      [conversationId, CALL_LOG_DEDUPE_SEC],
+    )
+    if (existing.rows[0]) return existing.rows[0]
+    const result = await client.query(
+      `INSERT INTO broker_messages (conversation_id, role, content, kind, channel, provider_requests, created_at, deliver_at)
+       VALUES ($1, 'dispatcher', $2, 'call_log', 'chat', 0, clock_timestamp(), clock_timestamp())
+       RETURNING id, role, content, kind, channel, created_at AS "createdAt"`,
+      [conversationId, content],
+    )
+    await client.query('UPDATE broker_conversations SET updated_at = now() WHERE id = $1', [conversationId])
+    return result.rows[0]
   })
 }
 
@@ -533,17 +570,17 @@ async function withdrawAgreement(client, conversationId, voidReason) {
 // so both rows got the same created_at and listMessages (deliver_at,
 // created_at, id) could order the broker's answer above the line it answers
 // -- the id is a random uuid. clock_timestamp() advances between statements.
-export async function insertExchange(client, conversationId, text, line) {
-  const dispatcher = await client.query(`INSERT INTO broker_messages (conversation_id, role, content, created_at, deliver_at)
-    VALUES ($1, 'dispatcher', $2, clock_timestamp(), clock_timestamp())
-    RETURNING id, role, content, kind, created_at AS "createdAt"`, [conversationId, text])
-  await client.query(`INSERT INTO broker_messages (conversation_id, role, content, created_at, deliver_at)
-    VALUES ($1, 'broker', $2, clock_timestamp(), clock_timestamp())`, [conversationId, line])
+export async function insertExchange(client, conversationId, text, line, channel = 'chat') {
+  const dispatcher = await client.query(`INSERT INTO broker_messages (conversation_id, role, content, channel, created_at, deliver_at)
+    VALUES ($1, 'dispatcher', $2, $3, clock_timestamp(), clock_timestamp())
+    RETURNING id, role, content, kind, created_at AS "createdAt"`, [conversationId, text, channel])
+  await client.query(`INSERT INTO broker_messages (conversation_id, role, content, channel, created_at, deliver_at)
+    VALUES ($1, 'broker', $2, $3, clock_timestamp(), clock_timestamp())`, [conversationId, line, channel])
   return dispatcher.rows[0]
 }
 
 export async function cancelAndBlock(
-  { conversationId, text, line, brokerId = null, brokerMc = null, brokerContact = null, reason = BLOCK_REASON_CARRIER_CANCEL, alreadyBlocked = false } = {},
+  { conversationId, text, line, brokerId = null, brokerMc = null, brokerContact = null, reason = BLOCK_REASON_CARRIER_CANCEL, alreadyBlocked = false, channel = 'chat' } = {},
   { run = withTransaction } = {},
 ) {
   return run(async (client) => {
@@ -558,7 +595,7 @@ export async function cancelAndBlock(
       [brokerId, brokerMc, brokerContact, blockUntil(new Date(), BROKER_BLOCK_DAYS), reason, conversationId])
       blockId = block.rows[0].id
     }
-    const dispatcher = await insertExchange(client, conversationId, text, line)
+    const dispatcher = await insertExchange(client, conversationId, text, line, channel)
     return { ...dispatcher, blockId }
   })
 }
@@ -566,17 +603,17 @@ export async function cancelAndBlock(
 // "Can you wait?" with no ETA: the broker takes the load back. No block --
 // the carrier did not cancel, they asked for time -- but the agreement and
 // paper are withdrawn (the paper is voided, not deleted).
-export async function releaseForNoEta({ conversationId, text, line } = {}, { run = withTransaction } = {}) {
+export async function releaseForNoEta({ conversationId, text, line, channel = 'chat' } = {}, { run = withTransaction } = {}) {
   return run(async (client) => {
     await withdrawAgreement(client, conversationId, BLOCK_REASON_WAIT_NO_ETA)
-    return insertExchange(client, conversationId, text, line)
+    return insertExchange(client, conversationId, text, line, channel)
   })
 }
 
 // "Can you wait?" the first time: the broker asks for an ETA. Nothing is
 // withdrawn yet.
-export async function addExchange({ conversationId, text, line } = {}, { run = withTransaction } = {}) {
-  return run((client) => insertExchange(client, conversationId, text, line))
+export async function addExchange({ conversationId, text, line, channel = 'chat' } = {}, { run = withTransaction } = {}) {
+  return run((client) => insertExchange(client, conversationId, text, line, channel))
 }
 
 export async function isBrokerBlocked({ brokerId = null, brokerMc = null } = {}) {

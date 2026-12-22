@@ -19,3 +19,15 @@ export const agreeRateSchema = z
     rateUsd: z.coerce.number().int().min(100).max(20000),
   })
   .strict()
+
+// One thing the dispatcher said on the phone, as the browser's speech
+// recognition heard it. Shorter than a typed message: one breath.
+export const callTurnSchema = z
+  .object({ text: z.string().trim().min(1).max(1000) })
+  .strict()
+
+// How long the call lasted, in seconds. The service clamps to the 10-minute
+// limit; the schema only refuses nonsense.
+export const callEndSchema = z
+  .object({ seconds: z.coerce.number().int().min(0).max(3600) })
+  .strict()

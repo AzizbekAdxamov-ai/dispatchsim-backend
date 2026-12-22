@@ -52,19 +52,19 @@ export function makeFakeBrokerRepo({
   // The load behind a booked thread; null until a test sets one.
   const state = { load: null }
   const cancelledLoads = []
-  const messages = lines.map((content) => ({ id: `m${++seq}`, role: 'dispatcher', content, kind: 'text' }))
+  const messages = lines.map((content) => ({ id: `m${++seq}`, role: 'dispatcher', content, kind: 'text', channel: 'chat' }))
   // What a caller sees, like the real CONVERSATION_COLUMNS: no rate con rate.
   const publicRow = () => {
     const { rateConRateUsd, rateConBasis, rateConFuelSurchargeUsd, ...rest } = conversation
     return { ...rest }
   }
 
-  const exchange = (text, line) => {
-    const dispatcher = { id: `m${++seq}`, role: 'dispatcher', content: text, kind: 'text', deliverAt: new Date().toISOString() }
-    messages.push(dispatcher, { id: `m${++seq}`, role: 'broker', content: line, kind: 'text', deliverAt: new Date().toISOString() })
+  const exchange = (text, line, channel = 'chat') => {
+    const dispatcher = { id: `m${++seq}`, role: 'dispatcher', content: text, kind: 'text', channel, deliverAt: new Date().toISOString() }
+    messages.push(dispatcher, { id: `m${++seq}`, role: 'broker', content: line, kind: 'text', channel, deliverAt: new Date().toISOString() })
     return { ...dispatcher }
   }
-  const withdrawAndExchange = (conversationId, text, line, voidReason) => {
+  const withdrawAndExchange = (conversationId, text, line, voidReason, channel = 'chat') => {
     const wasBooked = conversation.status === 'booked'
     Object.assign(conversation, {
       agreedRateUsd: null, rateConRateUsd: null, rateConBasis: null, rateConFuelSurchargeUsd: null,
@@ -73,7 +73,7 @@ export function makeFakeBrokerRepo({
     for (const m of messages) if (m.kind === 'rate_con' && !m.voidedAt) Object.assign(m, { voidedAt: new Date().toISOString(), voidReason })
     // The real repo cancels the booked load in the same transaction.
     if (wasBooked) cancelledLoads.push({ conversationId, reason: voidReason })
-    return exchange(text, line)
+    return exchange(text, line, channel)
   }
 
   const repo = {
@@ -88,7 +88,7 @@ export function makeFakeBrokerRepo({
     async listMessages() {
       return messages.filter((m) => !m.deliverAt || new Date(m.deliverAt) <= new Date()).map((m) => ({ ...m }))
     },
-    async beginChatTurn(id, uid, text) {
+    async beginChatTurn(id, uid, text, { channel = 'chat' } = {}) {
       const { chatIntent } = await import('../../src/modules/brokerChat/negotiation.js')
       const { AppError } = await import('../../src/lib/errors.js')
       if (id !== conversation.id || uid !== conversation.userId) throw new AppError('CONVERSATION_NOT_FOUND')
@@ -105,10 +105,10 @@ export function makeFakeBrokerRepo({
         conversation.status = 'open'
         conversation.negotiationStage = intent.kind === 'hold' ? 'held' : 'negotiating'
       }
-      const dispatcherMessage = await repo.addMessage(id, 'dispatcher', text)
+      const dispatcherMessage = await repo.addMessage(id, 'dispatcher', text, { channel })
       return { conversation: before, dispatcherMessage }
     },
-    async completeChatTurn({ revision, decision, reply, delaySec, paperDelaySec, paperRate, paperStops = null }) {
+    async completeChatTurn({ revision, decision, reply, delaySec, paperDelaySec, paperRate, paperStops = null, channel = 'chat' }) {
       if (conversation.negotiationRevision !== revision) return false
       const s = decision.state
       if (decision.invalidatePaper) await repo.clearRateCon()
@@ -116,7 +116,7 @@ export function makeFakeBrokerRepo({
         status: s.agreed === null ? 'open' : 'agreed', negotiationStage: s.stage,
         recipientEmail: s.recipient, ratePushCount: s.pushes, bestCounterUsed: s.bestCounterUsed,
         pendingCloseUsd: s.pendingClose ?? null })
-      await repo.addMessage(conversation.id, 'broker', reply, { delaySec })
+      await repo.addMessage(conversation.id, 'broker', reply, { delaySec, channel })
       if (decision.issuePaper && !messages.some((m) => m.kind === 'rate_con')) {
         conversation.rateConRateUsd = paperRate
         conversation.rateConStops ??= paperStops
@@ -146,8 +146,8 @@ export function makeFakeBrokerRepo({
       conversation.rateConRateUsd = rate
       return publicRow()
     },
-    async addMessage(id, role, content, { kind = 'text', delaySec = 0 } = {}) {
-      const row = { id: `m${++seq}`, role, content, kind, deliverAt: new Date(Date.now() + delaySec * 1000).toISOString() }
+    async addMessage(id, role, content, { kind = 'text', delaySec = 0, channel = 'chat' } = {}) {
+      const row = { id: `m${++seq}`, role, content, kind, channel, deliverAt: new Date(Date.now() + delaySec * 1000).toISOString() }
       messages.push(row)
       return { ...row }
     },
@@ -160,8 +160,8 @@ export function makeFakeBrokerRepo({
     async isBrokerBlocked({ brokerId = null, brokerMc = null } = {}) {
       return blocks.some((b) => (brokerId && b.brokerId === brokerId) || (brokerMc && b.brokerMc === brokerMc))
     },
-    async cancelAndBlock({ conversationId, text, line, brokerId = null, brokerMc = null, brokerContact = null, reason = 'carrier_cancelled_agreed_load', alreadyBlocked = false }) {
-      const dispatcher = withdrawAndExchange(conversationId, text, line, 'carrier_cancelled')
+    async cancelAndBlock({ conversationId, text, line, brokerId = null, brokerMc = null, brokerContact = null, reason = 'carrier_cancelled_agreed_load', alreadyBlocked = false, channel = 'chat' }) {
+      const dispatcher = withdrawAndExchange(conversationId, text, line, 'carrier_cancelled', channel)
       if (alreadyBlocked) return { ...dispatcher, blockId: null }
       blocks.push({ id: `b${blocks.length + 1}`, brokerId, brokerMc, brokerContact, conversationId, reason })
       return { ...dispatcher, blockId: blocks[blocks.length - 1].id }
@@ -173,11 +173,20 @@ export function makeFakeBrokerRepo({
       if (!state.load || state.load.id !== loadId || uid !== conversation.userId) return null
       return publicRow()
     },
-    async releaseForNoEta({ conversationId, text, line }) {
-      return withdrawAndExchange(conversationId, text, line, 'wait_no_eta')
+    async releaseForNoEta({ conversationId, text, line, channel = 'chat' }) {
+      return withdrawAndExchange(conversationId, text, line, 'wait_no_eta', channel)
     },
-    async addExchange({ conversationId, text, line }) {
-      return exchange(text, line)
+    async addExchange({ conversationId, text, line, channel = 'chat' }) {
+      return exchange(text, line, channel)
+    },
+    async addCallLog(conversationId, content) {
+      // Same rule as the SQL: a call_log under 20 s old with no call line after it is reused.
+      const lastLog = messages.findLastIndex((m) => m.kind === 'call_log')
+      if (lastLog >= 0 && Date.now() - new Date(messages[lastLog].deliverAt).getTime() < 20000
+        && !messages.slice(lastLog + 1).some((m) => m.channel === 'call')) return { ...messages[lastLog] }
+      const row = { id: `m${++seq}`, role: 'dispatcher', content, kind: 'call_log', channel: 'chat', deliverAt: new Date().toISOString() }
+      messages.push(row)
+      return { ...row }
     },
     async markBooked(id, uid) {
       if (id !== conversation.id || uid !== conversation.userId) return null

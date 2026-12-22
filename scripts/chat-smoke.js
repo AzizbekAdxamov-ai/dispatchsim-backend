@@ -91,7 +91,11 @@ const { content, waits_sec: waits } = pending.rows[0]
 
 console.log(`${p.contact_name} > ${content}\n`)
 console.log(`(model ${elapsedMs} ms, javob ${content.length} belgi)`)
-console.log(`(ilova buni ${waits} soniyadan keyin ko'rsatadi — ${p.credit_rating} reytingli broker shuncha kutdiradi)`)
+// BROKER_REPLY_DELAY=off (default since 2026-12-25): the answer is visible
+// at once. waits_sec is only above zero when the switch is on.
+console.log(waits > 0
+  ? `(ilova buni ${waits} soniyadan keyin ko'rsatadi — BROKER_REPLY_DELAY=on, ${p.credit_rating} reytingli broker shuncha kutdiradi)`
+  : '(javob darhol ko\'rinadi — BROKER_REPLY_DELAY=off)')
 
 // What the reply is checked against before it is stored. Printed because a
 // reply that passed is not the same as a reply that passed comfortably: a

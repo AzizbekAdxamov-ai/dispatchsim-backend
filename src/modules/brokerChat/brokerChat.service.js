@@ -17,6 +17,8 @@ import { promptVersionOf } from '../../lib/promptVersion.js'
 import { turnRow, logTurn } from '../chat/turnLog.js'
 import { assertCanSend } from '../chat/chatBudget.service.js'
 import { chatConfigFor } from '../chat/chatProvider.js'
+import { callMaxTokens, chatReasoningCap } from '../../constants/chatBudget.js'
+import { spokenNumbers, trimForCall } from './callSpeech.js'
 import { AppError } from '../../lib/errors.js'
 import { stripSpeakerLabel } from '../../lib/speakerLabel.js'
 import { getCarrier, carrierEmail } from '../carrier/carrier.repository.js'
@@ -29,9 +31,10 @@ import {
   EXPIRY_WARNING_MINUTES, NOTICE_WARN, NOTICE_COVERED, heldByThis,
 } from './postingHold.js'
 import { buildBrokerContext } from './brokerContext.js'
+import { characterKeyForPersona } from '../voice/voices.config.js'
 import * as repo from './brokerChat.repository.js'
 import { talkFacts } from '../../constants/freightTerms.js'
-import { replyDelaySec, rateConAmount } from './replyTiming.js'
+import { brokerReplyDelaySec, rateConAmount } from './replyTiming.js'
 import { bookPosting } from '../loadBoard/loadBoard.service.js'
 import { getFleetEquipmentKeys } from '../loadBoard/loadBoard.repository.js'
 import {
@@ -83,6 +86,11 @@ async function assertCarrierVerified(conversationId, posting, deps = DEFAULT_DEP
   if (blocked) throw new AppError('CARRIER_NOT_VERIFIED', blocked)
 }
 
+// What the chat screen may show: lines said on a phone call stay out of the
+// thread (the model still reads them; see brokerContext.js). The call_log row
+// is channel 'chat' and stays.
+const inChat = (messages) => messages.filter((m) => m.channel !== 'call')
+
 export async function openConversation({ postingId, userId }) {
   const posting = await repo.getPostingWithBroker(postingId)
   // Re-opening the thread that holds the posting is the holder coming back.
@@ -95,7 +103,7 @@ export async function openConversation({ postingId, userId }) {
   return {
     conversation: { ...conversation, negotiationStage: conversation.status === 'booked' ? 'booked'
       : await repo.rateConDelivered(conversation.id) ? 'paper_delivered' : conversation.negotiationStage },
-    messages,
+    messages: inChat(messages),
     // The MC number and nothing else. Credit rating and payment days used
     // to ride along here; they are what Broker Check is for now. A chat
     // header that prints the rating hands back exactly what the board
@@ -112,16 +120,21 @@ export async function openConversation({ postingId, userId }) {
 // Read one thread. openConversation creates-or-opens and is a POST; this
 // is the plain read the panel polls, so a refresh does not look like a
 // write. Same payload either way, so the client has one shape to render.
-// The dispatcher's typed words in a thread. Rate confirmations are
-// documents, not things anyone said.
+// Rate confirmations are documents and the call log is a marker, not things
+// anyone said. Said on a call or typed, a line counts the same (channel is
+// deliberately not read here).
+const PHONE_TAG_LEAD = /^\s*\[phone\]\s*/i
+const NOT_TALK = Object.freeze(['rate_con', 'call_log'])
+
+// The dispatcher's words in a thread, typed or spoken.
 export function dispatcherTexts(messages) {
-  return (messages ?? []).filter((m) => m.role === 'dispatcher' && m.kind !== 'rate_con').map((m) => m.content)
+  return (messages ?? []).filter((m) => m.role === 'dispatcher' && !NOT_TALK.includes(m.kind)).map((m) => m.content)
 }
 
 // What the broker itself has said in a thread (rate confirmations are
 // documents, not talk). A figure it already gave is not a new raise.
 export function brokerTexts(messages) {
-  return (messages ?? []).filter((m) => m.role === 'broker' && m.kind !== 'rate_con').map((m) => m.content)
+  return (messages ?? []).filter((m) => m.role === 'broker' && !NOT_TALK.includes(m.kind)).map((m) => m.content)
 }
 
 // The one-shot messages about the end of the hold (warning, then "covered").
@@ -164,11 +177,15 @@ export async function getThread({ conversationId, userId }, { deps = DEFAULT_DEP
     conversation: { ...conversation, negotiationStage: conversation.status === 'booked' ? 'booked'
       : await repo.rateConDelivered(conversation.id) ? 'paper_delivered' : conversation.negotiationStage },
     ...(facts ? { loadStage: loadStage(facts), loadId: facts.id } : {}),
-    messages,
+    messages: inChat(messages),
     broker: posting && {
       name: posting.name,
       contactName: posting.contactName,
       mcNumber: posting.mcNumber,
+      // Which of the fixed broker characters this person is. The voice layer
+      // reads it, so the dispatcher hears the broker they are reading. A
+      // missing persona falls back to the default character there.
+      characterKey: characterKeyForPersona(posting.persona),
     },
     // What the dispatcher has said, as facts: trade words used and the
     // before-booking points raised (src/constants/freightTerms.js).
@@ -185,14 +202,18 @@ export async function getThread({ conversationId, userId }, { deps = DEFAULT_DEP
   }
 }
 
+// A phone turn needs the broker's line back so it can be spoken; a typed turn
+// never returns one (the reply is read from the thread once it is due).
+const lineOf = (channel, line) => (channel === 'call' ? { brokerLine: line ?? null } : {})
+
 // The booked-thread path. Fixed lines from recorded facts (postBookingPolicy.js):
 // no model, no budget, and nothing here can write the agreed rate.
-async function sendPostBooking({ conversation, posting, userId, text, brokerBlocked, cancelBooking = false }, deps) {
+async function sendPostBooking({ conversation, posting, userId, text, brokerBlocked, cancelBooking = false, channel = 'chat' }, deps) {
   const conversationId = conversation.id
   const thread = await deps.repo.listMessages(conversationId)
   if (releasedToAnotherTruck(thread)) {
-    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: RELEASED_LINE })
-    return { dispatcherMessage, awaitingReply: false, released: true }
+    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: RELEASED_LINE, channel })
+    return { dispatcherMessage, awaitingReply: false, released: true, ...lineOf(channel, RELEASED_LINE) }
   }
   const facts = await deps.repo.bookedLoadFacts(conversationId, userId)
   const stage = facts ? loadStage(facts) : LOAD_STAGES.BOOKED
@@ -204,7 +225,7 @@ async function sendPostBooking({ conversation, posting, userId, text, brokerBloc
   // second block (alreadyBlocked below).
   if (brokerBlocked && !cancelBooking && stage !== LOAD_STAGES.DELIVERED) throw new AppError('BROKER_BLOCKED')
   const decision = postBookingDecision({ stage, text, thread, load: facts, openEvent: facts?.openEvent })
-  const exchange = { conversationId, text, line: decision.line }
+  const exchange = { conversationId, text, line: decision.line, channel }
   const sent = { awaitingReply: false, action: decision.action, loadStage: stage }
 
   if (decision.action === 'block' || decision.action === POST_BOOKING_ACTIONS.ABANDON) {
@@ -213,11 +234,11 @@ async function sendPostBooking({ conversation, posting, userId, text, brokerBloc
       ...(brokerBlocked ? { alreadyBlocked: true } : {}),
       ...(decision.action === POST_BOOKING_ACTIONS.ABANDON ? { reason: BLOCK_REASON_ABANDONED_IN_TRANSIT } : {}),
     })
-    return { ...sent, dispatcherMessage, blocked: true }
+    return { ...sent, dispatcherMessage, blocked: true, ...lineOf(channel, decision.line) }
   }
   if (decision.action === 'reclaim') {
     const dispatcherMessage = await deps.repo.releaseForNoEta(exchange)
-    return { ...sent, dispatcherMessage, blocked: false, recovered: true }
+    return { ...sent, dispatcherMessage, blocked: false, recovered: true, ...lineOf(channel, decision.line) }
   }
   if (decision.action === POST_BOOKING_ACTIONS.TROUBLE && decision.eventType && !facts.openEvent) {
     // The road event stops the load the same way a rolled one does. A failure
@@ -229,11 +250,15 @@ async function sendPostBooking({ conversation, posting, userId, text, brokerBloc
     }
   }
   const dispatcherMessage = await deps.repo.addExchange(exchange)
-  return { ...sent, dispatcherMessage, blocked: false, ...(decision.action === 'ask_eta' ? { waitingForEta: true } : {}) }
+  return { ...sent, dispatcherMessage, blocked: false, ...(decision.action === 'ask_eta' ? { waitingForEta: true } : {}), ...lineOf(channel, decision.line) }
 }
 
 // cancelBooking: set only by cancelBookingForLoad (never from HTTP input); see sendPostBooking.
-export async function sendMessage({ conversationId, userId, text, cancelBooking = false }, { deps = DEFAULT_DEPS } = {}) {
+// channel: 'chat' (typed) or 'call' (said on a phone call). One code path for
+// both: the same price rules, filters and budget; only where the rows are
+// marked, how short the reply is kept and what is returned differ.
+export async function sendMessage({ conversationId, userId, text, cancelBooking = false, channel = 'chat' }, { deps = DEFAULT_DEPS } = {}) {
+  const onCall = channel === 'call'
   const conversation = await deps.repo.getConversation(conversationId, userId)
   if (!conversation) throw new AppError('CONVERSATION_NOT_FOUND')
 
@@ -241,7 +266,7 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
   const brokerBlocked = (await deps.repo.isBrokerBlocked?.({ brokerId: posting?.brokerId, brokerMc: posting?.mcNumber })) === true
   // A booked deal stays open for real talk (trouble on the road, payment,
   // cancelling) but is never negotiated again: its own path, no model call.
-  if (conversation.status === 'booked') return sendPostBooking({ conversation, posting, userId, text, brokerBlocked, cancelBooking }, deps)
+  if (conversation.status === 'booked') return sendPostBooking({ conversation, posting, userId, text, brokerBlocked, cancelBooking, channel }, deps)
   if (brokerBlocked) throw new AppError('BROKER_BLOCKED')
   // Server-side cancellation policy, decided before any model call: a
   // cancel blocks the broker, "can you wait" asks for an ETA and, with no
@@ -254,33 +279,33 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
     thread: policyThread,
   })
   if (policy) {
-    const exchange = { conversationId, text, line: policy.line }
+    const exchange = { conversationId, text, line: policy.line, channel }
     if (policy.action === 'block') {
       const dispatcherMessage = await deps.repo.cancelAndBlock({
         ...exchange, brokerId: posting?.brokerId, brokerMc: posting?.mcNumber, brokerContact: posting?.contactName,
       })
-      return { dispatcherMessage, awaitingReply: false, blocked: true }
+      return { dispatcherMessage, awaitingReply: false, blocked: true, ...lineOf(channel, policy.line) }
     }
     if (policy.action === 'reclaim') {
       const dispatcherMessage = await deps.repo.releaseForNoEta(exchange)
-      return { dispatcherMessage, awaitingReply: false, blocked: false, recovered: true }
+      return { dispatcherMessage, awaitingReply: false, blocked: false, recovered: true, ...lineOf(channel, policy.line) }
     }
     const dispatcherMessage = await deps.repo.addExchange(exchange)
-    return { dispatcherMessage, awaitingReply: false, blocked: false, waitingForEta: true }
+    return { dispatcherMessage, awaitingReply: false, blocked: false, waitingForEta: true, ...lineOf(channel, policy.line) }
   }
   // The load was released to another truck on an earlier turn: the broker
   // does not take it back. A fixed line, no model call, no budget spent.
   if (releasedToAnotherTruck(policyThread)) {
-    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: RELEASED_LINE })
-    return { dispatcherMessage, awaitingReply: false, released: true }
+    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: RELEASED_LINE, channel })
+    return { dispatcherMessage, awaitingReply: false, released: true, ...lineOf(channel, RELEASED_LINE) }
   }
   // The hold ran out: the broker has given the load to someone else. A fixed
   // line, no model call, no budget spent -- and the notice is marked spent so
   // the thread does not say it a second time on the next read.
   if (holdEnded(posting, conversationId)) {
     await deps.repo.deliverExpiryNotice?.(conversationId, NOTICE_COVERED, null)
-    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: COVERED_LINE })
-    return { dispatcherMessage, awaitingReply: false, covered: true }
+    const dispatcherMessage = await deps.repo.addExchange({ conversationId, text, line: COVERED_LINE, channel })
+    return { dispatcherMessage, awaitingReply: false, covered: true, ...lineOf(channel, COVERED_LINE) }
   }
   assertPostingOpen(posting, conversationId)
   // A warning due now goes into the thread before this turn's own messages.
@@ -296,7 +321,7 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
   // Persist the dispatcher's turn BEFORE calling the model. If the call
   // fails, what they typed is still in the thread — losing a person's own
   // words to someone else's outage is not acceptable.
-  const reserved = await deps.repo.beginChatTurn(conversationId, userId, text)
+  const reserved = await deps.repo.beginChatTurn(conversationId, userId, text, { channel })
   const dispatcherMessage = reserved.dispatcherMessage
   const turnConversation = reserved.conversation
 
@@ -338,6 +363,7 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
     broker: { name: posting.name, contactName: posting.contactName, persona: posting.persona },
     posting: posting.expiresAt ? { ...posting, expiresAt: effectiveExpiry(posting, conversationId).toISOString() } : posting,
     now,
+    channel,
     thread,
     said,
     paper,
@@ -372,17 +398,27 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
     truck, booking, posting, now, text, said, brokerSaid, paper, negotiation: decision, bookedHere: BOOKED_STATUSES.includes(conversation.status), systemPrompt,
   }
 
+  // A phone turn is one or two spoken sentences: a small token budget and
+  // the lowest thinking the provider allows. Only passed on a call, so a
+  // typed turn calls the model exactly as before.
+  const callParams = onCall
+    ? { maxTokens: callMaxTokens(), reasoningCap: chatReasoningCap(config.baseUrl) === null ? undefined : 'off' }
+    : {}
+
   let reply
   try {
     // The contact's own name as a leading "Devin:" is removed before any
     // check or save -- see src/lib/speakerLabel.js.
-    const clean = (t) => stripSpeakerLabel(t, posting.contactName)
+    // The history marks phone lines "[phone] "; a model may copy the mark, so it is dropped
+    // from every reply before any check or save, on both channels.
+    const clean = (t) => stripSpeakerLabel(t, posting.contactName).replace(PHONE_TAG_LEAD, '')
     reply = clean(await deps.chatText({
       messages: buildMessages({ systemPrompt, history, newMessage: text, negotiation: decision }),
       config,
       onRequest,
       onModel,
       onAttempt,
+      ...callParams,
     }))
 
     // What is wrong with a reply is decided in replyProblem.js, the same
@@ -411,6 +447,7 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
         onRequest,
         onModel,
         onAttempt,
+        ...callParams,
         cause: 'regenerate',
       }))
       const remaining = brokerReplyProblem(reply, checkFacts)
@@ -469,26 +506,62 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
     })
   }
 
-  // The reply is written now and shown later. Generating it up front means
-  // the token is spent once, on the turn that caused it, and the wait is a
-  // database fact rather than a timer in a browser tab that a reload would
-  // skip. The trade is that the broker cannot see a follow-up sent during
-  // the wait -- which is exactly what happens with a real broker who has
-  // already hit send.
-  // If a reply is already waiting to be delivered, this one replaces it in
-  // the same slot rather than stacking a second answer behind it -- see
-  // replacePendingReply. Only when nothing is pending does the broker draw
-  // a fresh delay.
-  await deps.repo.completeChatTurn({
-    conversationId, userId, revision: turnConversation.negotiationRevision, decision, reply: reply.trim() || FALLBACK_REPLY,
-    delaySec: replyDelaySec(posting.creditRating), paperDelaySec: replyDelaySec(posting.creditRating),
+  // The answer is written now, inside the turn that caused it, and is
+  // visible at once unless BROKER_REPLY_DELAY=on (replyTiming.js). The
+  // token is spent once, on this turn, and "when does the answer show up"
+  // is still a database fact rather than a timer in a browser tab that a
+  // reload would skip -- it just resolves to now. The rate confirmation
+  // follows the same rule: no wait, and its own figures (MISMATCH_CHANCE in
+  // replyTiming.js) can still differ from the handshake, which is a trap in
+  // the document, not a delay.
+  // If a reply is already waiting to be delivered (only possible with the
+  // delay switch on), this one takes that slot rather than stacking a
+  // second answer behind it -- see replacePendingReply.
+  const replyDelaySec = onCall ? 0 : brokerReplyDelaySec(posting.creditRating)
+  const finalReply = reply.trim() || FALLBACK_REPLY
+  const written = await deps.repo.completeChatTurn({
+    conversationId, userId, revision: turnConversation.negotiationRevision, decision, reply: finalReply, channel,
+    delaySec: replyDelaySec, paperDelaySec: brokerReplyDelaySec(posting.creditRating),
     paperRate: decision.issuePaper ? rateConAmount(decision.state.agreed, posting.creditRating, { minRate: posting.distanceMi }) : null,
     paperStops: decision.issuePaper ? stopsFor(posting) : null,
   })
 
   // brokerMessage is deliberately NOT returned. Handing the caller a
   // message it is not allowed to show yet is how a delay becomes a bug.
-  return { dispatcherMessage, awaitingReply: true }
+  // awaitingReply is true only when the answer really is still in the
+  // future, so a thread with no delay never shows a waiting state.
+  // A turn that lost to a newer one (completeChatTurn false) wrote nothing,
+  // so there is nothing to say aloud: brokerLine null.
+  return { dispatcherMessage, awaitingReply: replyDelaySec > 0, ...lineOf(channel, written ? finalReply : null) }
+}
+
+// One spoken turn of a phone call: the same sendMessage, marked channel 'call'.
+// `spoken` is the line as a voice should say it (short, numbers as words);
+// `reply` is the written line the rate checks saw.
+export async function sendCallTurn({ conversationId, userId, text }, { deps = DEFAULT_DEPS } = {}) {
+  const r = await sendMessage({ conversationId, userId, text, channel: 'call' }, { deps })
+  return {
+    reply: r.brokerLine,
+    spoken: r.brokerLine ? spokenNumbers(trimForCall(r.brokerLine)) : null,
+    blocked: Boolean(r.blocked),
+    released: Boolean(r.released),
+    covered: Boolean(r.covered),
+  }
+}
+
+export function callLogText(seconds, conversation) {
+  const s = Math.min(600, Math.max(0, Math.round(Number(seconds) || 0)))
+  const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  const agreed = conversation.agreedRateUsd != null && BOOKED_STATUSES.includes(conversation.status)
+  return `Phone call · ${clock}${agreed ? ` · rate agreed $${Number(conversation.agreedRateUsd).toLocaleString('en-US')}` : ''}`
+}
+
+// The call is over: one line in the chat thread. No model and no budget.
+export async function endCall({ conversationId, userId, seconds }, { deps = DEFAULT_DEPS } = {}) {
+  const conversation = await deps.repo.getConversation(conversationId, userId)
+  if (!conversation) throw new AppError('CONVERSATION_NOT_FOUND')
+  const message = await deps.repo.addCallLog(conversationId, callLogText(seconds, conversation))
+  return { message }
 }
 
 // The dispatcher records what they settled on. Not parsed from the broker's

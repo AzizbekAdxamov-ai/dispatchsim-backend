@@ -124,6 +124,20 @@ if (fast !== 'on' && fast !== 'off') {
   errors.push(`CHAT_FAST_REPLIES must be 'on' or 'off' (or left blank, which means off) (got: ${rawFast})`)
 }
 
+// BROKER_REPLY_DELAY: does the broker wait before the answer shows up?
+// Azizbek, 2026-12-25: off. A broker answers the moment the model answers,
+// in the chat and on the call alike. The one thing that still takes time is
+// the money -- how many days the invoice is paid in (paymentTerms.js), which
+// this switch does not touch. 'on' brings back the old waiting table in
+// modules/brokerChat/replyTiming.js (REPLY_DELAY_SEC / QUIET_CHANCE), so a
+// session can still show who is quick and who goes quiet. A typo stops the
+// app rather than quietly picking one of the two.
+const rawBrokerDelay = process.env.BROKER_REPLY_DELAY
+const brokerDelay = rawBrokerDelay && rawBrokerDelay.trim() !== '' ? rawBrokerDelay.trim().toLowerCase() : 'off'
+if (brokerDelay !== 'on' && brokerDelay !== 'off') {
+  errors.push(`BROKER_REPLY_DELAY must be 'on' or 'off' (or left blank, which means off) (got: ${rawBrokerDelay})`)
+}
+
 // How many chat requests a day the provider really allows this account.
 // Blank means the provider's published number (src/constants/chatBudget.js
 // PROVIDERS -- for OpenRouter's free models, 50). Set it ONLY to a number
@@ -224,6 +238,22 @@ const isProd = nodeEnv === 'production'
 // node-cron -- i.e. serverless.
 const opsTickSecret = process.env.OPS_TICK_SECRET || ''
 
+// Spoken broker lines. Off unless BROKER_VOICE_ENABLED is exactly "true":
+// with it off, /voice answers 404 like any unknown path, the chat shows no
+// button, and nothing reaches a paid provider. Anything other than "true"
+// (a typo, "1", "yes") reads as off -- the safe side for a switch that
+// spends money.
+const brokerVoiceEnabled = (process.env.BROKER_VOICE_ENABLED ?? '').trim().toLowerCase() === 'true'
+// Mistral Voxtral is the default: it publishes every voice id used in
+// voices.config.js, and its mood variants work by voice selection. Gemini
+// stays selectable through BROKER_VOICE_MODEL when its credits allow.
+const brokerVoiceModel = (process.env.BROKER_VOICE_MODEL ?? '').trim() || 'mistralai/voxtral-mini-tts-3-0'
+const brokerVoiceBaseUrl = ((process.env.BROKER_VOICE_BASE_URL ?? '').trim() || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')
+// The key is only read here. Without one, /voice/speak reports the voice as
+// unavailable instead of failing at import time, so the rest of the app runs
+// unchanged on a machine that has no voice key.
+const brokerVoiceApiKey = (process.env.OPENROUTER_API_KEY ?? process.env.CHAT_API_KEY ?? '').trim()
+
 export default {
   databaseUrl,
   opsTickSecret,
@@ -236,6 +266,7 @@ export default {
   requireInvite,
   financeEnabled,
   chatFastReplies: fast === 'on',
+  brokerReplyDelay: brokerDelay === 'on',
   chatRequestsPerDay,
   telegramEnabled: telegramSet.length === telegramParts.length,
   telegramBotToken,
@@ -245,4 +276,8 @@ export default {
   chatDriverVision: chatDriverVision === 'on',
   chatDriverFallbackModel: chatDriverFallbackModel === '' ? null : chatDriverFallbackModel,
   chatBrokerFallbackModel: chatBrokerFallbackModel === '' ? null : chatBrokerFallbackModel,
+  brokerVoiceEnabled,
+  brokerVoiceModel,
+  brokerVoiceBaseUrl,
+  brokerVoiceApiKey,
 }
