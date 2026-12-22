@@ -453,11 +453,14 @@ export async function completeChatTurn({ conversationId, userId, revision, decis
       VALUES ($1, 'broker', $2, now() + make_interval(secs => $3))`, [conversationId, reply, delaySec])
     if (decision.issuePaper) {
       // Conversation lock + existence check make retries and duplicate email sends idempotent.
+      // The paper lands at now() when there is no delay (BROKER_REPLY_DELAY
+      // off): Azizbek, 2026-12-25. It used to be forced at least a second
+      // behind the reply, which read as a wait that no longer exists.
       await client.query(`INSERT INTO broker_messages (conversation_id, role, content, kind, deliver_at)
         SELECT $1, 'broker', 'Rate confirmation attached. Please review the details before signing.', 'rate_con',
           now() + make_interval(secs => $2)
         WHERE NOT EXISTS (SELECT 1 FROM broker_messages WHERE conversation_id = $1 AND kind = 'rate_con' AND voided_at IS NULL)`,
-      [conversationId, delaySec + Math.max(1, paperDelaySec)])
+      [conversationId, delaySec + Math.max(0, paperDelaySec)])
     }
     return true
   })

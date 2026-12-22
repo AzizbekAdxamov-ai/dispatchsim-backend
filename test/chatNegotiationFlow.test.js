@@ -143,7 +143,7 @@ function setup() {
   return { fake, deps, send, calls: () => calls }
 }
 
-test('chat acceptance -> explicit login email -> delayed card -> signature; recipient remains frozen', async () => {
+test('chat acceptance -> explicit login email -> card at once -> signature; recipient remains frozen', async () => {
   const t = setup()
   await t.send("I'll take it at $1571.")
   assert.equal(t.fake.state.conversation.negotiationStage, 'awaiting_email')
@@ -152,9 +152,12 @@ test('chat acceptance -> explicit login email -> delayed card -> signature; reci
   await t.send('Use my email.')
   assert.equal(t.fake.state.conversation.recipientEmail, 'login@example.com')
   assert.equal(t.fake.state.conversation.negotiationStage, 'paper_pending')
-  assert.equal(await t.fake.repo.rateConDelivered(), false)
-  await assert.rejects(() => acceptRateCon(ids, { deps: t.deps }), { code: 'RATE_CON_NOT_ARRIVED' })
-  await assert.rejects(() => getRateConfirmation(ids, { deps: t.deps }), { code: 'RATE_CON_NOT_ARRIVED' })
+  // Azizbek, 2026-12-25: no wait on the paper either -- it is here on the
+  // turn that authorizes it. The "not arrived yet" gate is still covered
+  // by oct28ChatAudit.test.js, which holds a paper in the future on
+  // purpose.
+  assert.equal(await t.fake.repo.rateConDelivered(), true)
+  assert.ok((await getRateConfirmation(ids, { deps: t.deps })).rateConRateUsd > 0)
   await t.send('Use my email.')
   assert.equal(t.fake.state.messages.filter((m) => m.kind === 'rate_con').length, 1)
   t.fake.deliverAll()

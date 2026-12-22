@@ -29,6 +29,7 @@ import {
 import { TICK_SEC, TYPING_SHOWN_MS } from '../src/bot/outgoing.js'
 import {
   replyDelaySec,
+  brokerReplyDelaySec,
   REPLY_DELAY_SEC,
   QUIET_DELAY_SEC,
   BROKER_SPAN,
@@ -151,6 +152,35 @@ test('broker: fast mode keeps who is quick and who goes quiet', () => {
   assert.ok(replyDelaySec('A', seq(0.99, 0), true) < replyDelaySec('D', seq(0.99, 0), true))
 })
 
+// -- The 2026-12-25 rule: the broker answers at once --------------------
+
+// Kills: the switch doing nothing, or the default still being the table.
+// BROKER_REPLY_DELAY off means zero seconds for every rating, quiet draws
+// included -- a broker who goes silent is what the switch turned off.
+test('broker: with the delay switch off every rating answers at once', () => {
+  for (const r of Object.keys(REPLY_DELAY_SEC)) {
+    assert.equal(brokerReplyDelaySec(r, { on: false, rng: seq(0, 0.5) }), 0, r)
+    assert.equal(brokerReplyDelaySec(r, { on: false, rng: seq(0.99, 0.5) }), 0, r)
+  }
+  // An unknown rating is still zero, not an accident of the fallback table.
+  assert.equal(brokerReplyDelaySec('Z', { on: false }), 0)
+})
+
+// Kills: 'on' not restoring the old behaviour, so the switch is one-way.
+// Same rng in, same number out as the function that shipped before the
+// switch -- including whatever CHAT_FAST_REPLIES says in this environment.
+test('broker: with the delay switch on the rating table is back', () => {
+  for (const r of Object.keys(REPLY_DELAY_SEC)) {
+    const left = brokerReplyDelaySec(r, { on: true, rng: seq(0.99, 0.5) })
+    const right = replyDelaySec(r, seq(0.99, 0.5))
+    assert.equal(left, right, r)
+    assert.ok(left > 0, `${r}: the switch turned on but the broker still answers at once`)
+  }
+  // A quiet draw is still drawn when the switch is on, so the late answer
+  // table is reachable and not just the quick one.
+  assert.ok(brokerReplyDelaySec('D', { on: true, rng: seq(0, 1) }) > brokerReplyDelaySec('D', { on: true, rng: seq(0.99, 0) }))
+})
+
 // -- Driver -----------------------------------------------------------
 
 // Kills: fast mode leaking into the default path.
@@ -202,6 +232,7 @@ test('an override that is not a positive whole number is not used', () => {
 function configWith(overrides = {}) {
   const env = { ...process.env }
   delete env.CHAT_FAST_REPLIES
+  delete env.BROKER_REPLY_DELAY
   delete env.CHAT_REASONING
   delete env.CHAT_REQUESTS_PER_DAY
   delete env.TELEGRAM_BOT_TOKEN
@@ -241,6 +272,18 @@ test('CHAT_FAST_REPLIES other than on/off stops the app and names the key', () =
   const err = refused({ CHAT_FAST_REPLIES: 'yes' })
   assert.ok(err, 'CHAT_FAST_REPLIES=yes started the app')
   assert.match(err, /CHAT_FAST_REPLIES/)
+})
+
+// Kills: the broker waiting again by default, or a typo silently picking
+// one side of the switch.
+test('BROKER_REPLY_DELAY is off unless the line says on', () => {
+  assert.equal(configWith().brokerReplyDelay, false)
+  assert.equal(configWith({ BROKER_REPLY_DELAY: '' }).brokerReplyDelay, false)
+  assert.equal(configWith({ BROKER_REPLY_DELAY: 'off' }).brokerReplyDelay, false)
+  assert.equal(configWith({ BROKER_REPLY_DELAY: ' ON ' }).brokerReplyDelay, true)
+  const err = refused({ BROKER_REPLY_DELAY: 'yes' })
+  assert.ok(err, 'BROKER_REPLY_DELAY=yes started the app')
+  assert.match(err, /BROKER_REPLY_DELAY/)
 })
 
 // Kills: the per-day number not reaching config, or a bad one accepted.

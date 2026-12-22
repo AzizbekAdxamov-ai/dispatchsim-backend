@@ -124,6 +124,20 @@ if (fast !== 'on' && fast !== 'off') {
   errors.push(`CHAT_FAST_REPLIES must be 'on' or 'off' (or left blank, which means off) (got: ${rawFast})`)
 }
 
+// BROKER_REPLY_DELAY: does the broker wait before the answer shows up?
+// Azizbek, 2026-12-25: off. A broker answers the moment the model answers,
+// in the chat and on the call alike. The one thing that still takes time is
+// the money -- how many days the invoice is paid in (paymentTerms.js), which
+// this switch does not touch. 'on' brings back the old waiting table in
+// modules/brokerChat/replyTiming.js (REPLY_DELAY_SEC / QUIET_CHANCE), so a
+// session can still show who is quick and who goes quiet. A typo stops the
+// app rather than quietly picking one of the two.
+const rawBrokerDelay = process.env.BROKER_REPLY_DELAY
+const brokerDelay = rawBrokerDelay && rawBrokerDelay.trim() !== '' ? rawBrokerDelay.trim().toLowerCase() : 'off'
+if (brokerDelay !== 'on' && brokerDelay !== 'off') {
+  errors.push(`BROKER_REPLY_DELAY must be 'on' or 'off' (or left blank, which means off) (got: ${rawBrokerDelay})`)
+}
+
 // How many chat requests a day the provider really allows this account.
 // Blank means the provider's published number (src/constants/chatBudget.js
 // PROVIDERS -- for OpenRouter's free models, 50). Set it ONLY to a number
@@ -252,6 +266,7 @@ export default {
   requireInvite,
   financeEnabled,
   chatFastReplies: fast === 'on',
+  brokerReplyDelay: brokerDelay === 'on',
   chatRequestsPerDay,
   telegramEnabled: telegramSet.length === telegramParts.length,
   telegramBotToken,

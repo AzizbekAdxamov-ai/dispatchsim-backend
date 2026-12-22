@@ -32,7 +32,7 @@ import { buildBrokerContext } from './brokerContext.js'
 import { characterKeyForPersona } from '../voice/voices.config.js'
 import * as repo from './brokerChat.repository.js'
 import { talkFacts } from '../../constants/freightTerms.js'
-import { replyDelaySec, rateConAmount } from './replyTiming.js'
+import { brokerReplyDelaySec, rateConAmount } from './replyTiming.js'
 import { bookPosting } from '../loadBoard/loadBoard.service.js'
 import { getFleetEquipmentKeys } from '../loadBoard/loadBoard.repository.js'
 import {
@@ -474,26 +474,30 @@ export async function sendMessage({ conversationId, userId, text, cancelBooking 
     })
   }
 
-  // The reply is written now and shown later. Generating it up front means
-  // the token is spent once, on the turn that caused it, and the wait is a
-  // database fact rather than a timer in a browser tab that a reload would
-  // skip. The trade is that the broker cannot see a follow-up sent during
-  // the wait -- which is exactly what happens with a real broker who has
-  // already hit send.
-  // If a reply is already waiting to be delivered, this one replaces it in
-  // the same slot rather than stacking a second answer behind it -- see
-  // replacePendingReply. Only when nothing is pending does the broker draw
-  // a fresh delay.
+  // The answer is written now, inside the turn that caused it, and is
+  // visible at once unless BROKER_REPLY_DELAY=on (replyTiming.js). The
+  // token is spent once, on this turn, and "when does the answer show up"
+  // is still a database fact rather than a timer in a browser tab that a
+  // reload would skip -- it just resolves to now. The rate confirmation
+  // follows the same rule: no wait, and its own figures (MISMATCH_CHANCE in
+  // replyTiming.js) can still differ from the handshake, which is a trap in
+  // the document, not a delay.
+  // If a reply is already waiting to be delivered (only possible with the
+  // delay switch on), this one takes that slot rather than stacking a
+  // second answer behind it -- see replacePendingReply.
+  const replyDelaySec = brokerReplyDelaySec(posting.creditRating)
   await deps.repo.completeChatTurn({
     conversationId, userId, revision: turnConversation.negotiationRevision, decision, reply: reply.trim() || FALLBACK_REPLY,
-    delaySec: replyDelaySec(posting.creditRating), paperDelaySec: replyDelaySec(posting.creditRating),
+    delaySec: replyDelaySec, paperDelaySec: replyDelaySec,
     paperRate: decision.issuePaper ? rateConAmount(decision.state.agreed, posting.creditRating, { minRate: posting.distanceMi }) : null,
     paperStops: decision.issuePaper ? stopsFor(posting) : null,
   })
 
   // brokerMessage is deliberately NOT returned. Handing the caller a
   // message it is not allowed to show yet is how a delay becomes a bug.
-  return { dispatcherMessage, awaitingReply: true }
+  // awaitingReply is true only when the answer really is still in the
+  // future, so a thread with no delay never shows a waiting state.
+  return { dispatcherMessage, awaitingReply: replyDelaySec > 0 }
 }
 
 // The dispatcher records what they settled on. Not parsed from the broker's
