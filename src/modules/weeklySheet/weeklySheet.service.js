@@ -13,15 +13,10 @@ function invalid(path, message) {
   return new AppError('VALIDATION_ERROR', [{ path, message }])
 }
 
-export async function getSheet({ viewer, week = null }, { client = pool } = {}) {
-  const currentStart = await repo.currentWeekStart(client)
+// `now` exists so a test can choose which week is the current one.
+export async function getSheet({ viewer, week = null }, { client = pool, now = null } = {}) {
+  const currentStart = await repo.currentWeekStart(client, now)
   const who = { userId: viewer.userId, isAdmin: viewer.isAdmin }
-
-  // No opening balance yet means no company calendar, so no weeks either.
-  if (!currentStart) {
-    const empty = buildSheet({ dispatchers: [], loadRows: [], overrides: [], viewer: who })
-    return { week: null, weeks: [], viewer: who, costs: COSTS, ...empty }
-  }
 
   const start = week ? mondayOf(week) : currentStart
   if (start > currentStart) throw invalid('week', 'week has not started yet')
@@ -53,7 +48,6 @@ async function changeCell({ viewer, week, dispatcherId, field, next }, { tx = wi
     await repo.lockCell(client, weekStart, dispatcherId, field)
 
     const sheet = await getSheet({ viewer, week: weekStart }, { client })
-    if (!sheet.week) throw invalid('week', 'there is no company calendar yet')
     const row = sheet.rows.find((r) => r.dispatcherId === dispatcherId)
     if (!row) throw new AppError('USER_NOT_FOUND')
 

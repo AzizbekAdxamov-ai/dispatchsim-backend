@@ -5,7 +5,7 @@
 -- its own table, so a correction never rewrites a load or a finance record,
 -- and "restore" is simply deleting the row.
 --
--- week_start is a Monday on the company calendar (sim_day), not the real one.
+-- week_start is the Monday of an ordinary calendar week (Asia/Tashkent).
 CREATE TABLE IF NOT EXISTS weekly_sheet_overrides (
   week_start    date        NOT NULL,
   dispatcher_id uuid        NOT NULL REFERENCES users(id) ON DELETE CASCADE,

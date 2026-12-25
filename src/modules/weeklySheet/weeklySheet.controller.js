@@ -34,10 +34,9 @@ export async function getHistory(req, res) {
 export async function exportSheet(req, res) {
   const { week } = weekQuerySchema.parse(req.query)
   const sheet = await service.getSheet({ viewer: req.viewer, week })
-  const { entries } = sheet.week ? await service.getHistory({ week: sheet.week.start }, { limit: null }) : { entries: [] }
+  const { entries } = await service.getHistory({ week: sheet.week.start }, { limit: null })
   const file = await buildWorkbook(sheet, entries).xlsx.writeBuffer()
-  const name = sheet.week ? `weekly-sheet-${sheet.week.start}.xlsx` : 'weekly-sheet.xlsx'
   res.setHeader('Content-Type', XLSX_TYPE)
-  res.setHeader('Content-Disposition', `attachment; filename="${name}"`)
+  res.setHeader('Content-Disposition', `attachment; filename="weekly-sheet-${sheet.week.start}.xlsx"`)
   res.status(200).send(Buffer.from(file))
 }

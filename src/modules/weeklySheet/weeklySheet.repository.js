@@ -4,9 +4,9 @@
 
 import * as sql from './weeklySheet.sql.js'
 
-export async function currentWeekStart(client) {
-  const result = await client.query(sql.CURRENT_WEEK_SQL)
-  return result.rows[0]?.start ?? null
+export async function currentWeekStart(client, now = null) {
+  const result = await client.query(sql.CURRENT_WEEK_SQL, [now])
+  return result.rows[0].start
 }
 
 export async function listWeekLoads(client, weekStart) {

@@ -12,6 +12,7 @@ import { weeklyFixture } from './helpers/weeklySheetFixture.js'
 import { pool } from '../src/db/pool.js'
 import { LOCK_CELL_SQL } from '../src/modules/weeklySheet/weeklySheet.sql.js'
 import { getHistory, getSheet, restoreCell, setCell } from '../src/modules/weeklySheet/weeklySheet.service.js'
+import { mondayOf } from '../src/modules/weeklySheet/weeklySheet.calc.js'
 import { COST_LABELS, SHEET_COLUMNS, buildWorkbook } from '../src/modules/weeklySheet/weeklySheet.xlsx.js'
 
 const BANNED = /simulation|simulator|scenario|scorecard|\bscore\b|training|\btest\b/i
@@ -67,6 +68,58 @@ scenario('a week after the current one is refused, and any day snaps to Monday',
   await assert.rejects(getSheet({ viewer, week: '9999-01-04' }, { client }), { code: 'VALIDATION_ERROR' })
   const sunday = (await getSheet({ viewer, week: f.week }, { client })).week.end
   assert.equal((await getSheet({ viewer, week: sunday }, { client })).week.start, f.week)
+})
+
+scenario('Sunday 23:59:59 and Monday 00:00:00 in Tashkent are different weeks', async ({ client, f, as }) => {
+  // 18:59:59Z and 19:00:00Z: one Sunday in UTC and in Chicago.
+  const late = await f.bookAt('2005-04-03T18:59:59Z')
+  const early = await f.bookAt('2005-04-03T19:00:00Z')
+  const on = async (week) => loadIds(rowOf(await getSheet({ viewer: as(f.alex), week }, { client }), f.alex))
+  assert.deepEqual(await on('2005-03-28'), [late])
+  assert.deepEqual(await on('2005-04-04'), [early])
+})
+
+scenario('a week runs across New Year', async ({ client, f, as }) => {
+  const first = await f.bookAt('2026-12-28T00:00:00+05:00')
+  const last = await f.bookAt('2027-01-03T23:59:59+05:00')
+  const before = await f.bookAt('2026-12-27T23:59:59+05:00')
+  const after = await f.bookAt('2027-01-04T00:00:00+05:00')
+  const result = await getSheet(
+    { viewer: as(f.alex), week: '2027-01-01' }, { client, now: '2027-01-06T12:00:00+05:00' })
+  assert.deepEqual([result.week.start, result.week.end], ['2026-12-28', '2027-01-03'])
+  const ids = loadIds(rowOf(result, f.alex))
+  assert.deepEqual(ids, [first, last].sort())
+  assert.ok(!ids.includes(before) && !ids.includes(after))
+})
+
+scenario('the current week turns at midnight in Tashkent', async ({ client, f, as }) => {
+  const at = async (now) => (await getSheet({ viewer: as(f.alex) }, { client, now })).week
+  const sunday = await at('2005-04-03T18:59:59Z')
+  assert.deepEqual([sunday.start, sunday.currentStart, sunday.isCurrent], ['2005-03-28', '2005-03-28', true])
+  assert.equal((await at('2005-04-03T19:00:00Z')).currentStart, '2005-04-04')
+  // Without a chosen moment: the real clock, read on Tashkent's calendar.
+  const today = () => mondayOf(new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 10))
+  const before = today()
+  const real = (await at(null)).currentStart
+  assert.ok([before, today()].includes(real), real)
+})
+
+scenario('the database session time zone changes nothing', async ({ client, f, as }) => {
+  await f.bookAt('2005-04-03T18:59:59Z')
+  await f.bookAt('2005-04-03T19:00:00Z')
+  const read = async (zone) => {
+    await client.query(`SET LOCAL TIME ZONE '${zone}'`)
+    const out = []
+    for (const week of ['2005-03-28', '2005-04-04']) {
+      const result = await getSheet({ viewer: as(f.alex), week }, { client, now: '2005-04-03T19:00:00Z' })
+      out.push([result.week, result.weeks.filter((w) => w.start < '2006'), loadIds(rowOf(result, f.alex))])
+    }
+    return out
+  }
+  const utc = await read('UTC')
+  for (const zone of ['America/Chicago', 'Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+    assert.deepEqual(await read(zone), utc, zone)
+  }
 })
 
 scenario('own line can be edited, another’s is refused, an admin may edit any', async ({ client, f, as, sheet, edit, restore }) => {
@@ -171,7 +224,8 @@ scenario('the exported file matches the sheet cell by cell and names nobody’s 
   assert.deepEqual(book.worksheets.map((w) => w.name), ['Weekly sheet', 'Loads', 'Edits'])
 
   const page = book.getWorksheet('Weekly sheet')
-  assert.match(page.getCell('A1').value, new RegExp(`${result.week.start} to ${result.week.end}`))
+  assert.equal(page.getCell('A1').value,
+    `Weekly sheet ${result.week.start} to ${result.week.end} (Mon-Sun, Tashkent time)`)
   assert.match(page.getCell('A2').value, /Costs included: Fuel, Driver pay, Road events\. Not included: Truck lease/)
   const expected = (v) => v ?? '—'
   const noteOf = (cell) => (typeof cell.note === 'string' ? cell.note : cell.note?.texts.map((t) => t.text).join(''))

@@ -1,11 +1,13 @@
 // A small company for the weekly-sheet tests, written through one client that
 // the caller rolls back. Two dispatchers ("Alex", "Adam"), an admin with no
-// dispatcher role, an HR user, and loads booked in a company week long before
-// the database's real data, so the only loads on that week are these.
+// dispatcher role, an HR user, and loads booked in a week long before the
+// database's real data, so the only loads on that week are these.
 
 import { randomUUID } from 'node:crypto'
 
-const OLD_WEEK_SECONDS = 90_000 // before the company's opening balance
+// A Wednesday noon in Tashkent, and the Monday of its week.
+const BOOKED_AT = '2005-03-09T12:00:00+05:00'
+export const FIXTURE_WEEK = '2005-03-07'
 
 export async function weeklyFixture(client) {
   const q = async (text, params) => (await client.query(text, params)).rows
@@ -45,8 +47,7 @@ export async function weeklyFixture(client) {
   const rosa = await driver('Rosa Fixture')
   const boris = await driver('Boris Fixture')
 
-  const [{ at }] = await q(`SELECT sim_epoch() - make_interval(secs => $1) AS at`, [OLD_WEEK_SECONDS])
-  const [{ week }] = await q(`SELECT to_char(date_trunc('week', sim_day($1)::timestamp), 'YYYY-MM-DD') AS week`, [at])
+  const at = new Date(BOOKED_AT)
 
   const load = async ({ rate, miles, driverId = null, status = 'done', owner = null, extra = [], bookedAt = at }) => {
     const [{ n }] = await q(
@@ -122,5 +123,8 @@ export async function weeklyFixture(client) {
   await ledger('settlement', -500, 'load', a1)
   await settle(rosa, b1, 700)
 
-  return { tag, week, alex, adam, boss, hr, zed, rosa, boris, a1, a2, b1, b2, orphan }
+  // One more load for Alex, booked at any moment, in no state that costs.
+  const bookAt = (moment) => load({ rate: 1000, miles: 400, owner: alex, bookedAt: new Date(moment) })
+
+  return { tag, week: FIXTURE_WEEK, alex, adam, boss, hr, zed, rosa, boris, a1, a2, b1, b2, orphan, bookAt }
 }

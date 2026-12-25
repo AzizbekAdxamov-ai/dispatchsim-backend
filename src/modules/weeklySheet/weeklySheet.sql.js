@@ -5,9 +5,16 @@
 // booked_load_id = loads.id. A load with no posting belongs to nobody and is
 // not on the sheet; a cancelled load is not on it either.
 
-// The company week a load belongs to: the week it was BOOKED, on the company
-// calendar. ::timestamp so date_trunc never passes through a time zone.
-const BOOKED_WEEK = `date_trunc('week', sim_day(p.booked_at)::timestamp)::date`
+// Weeks are ordinary calendar weeks, Monday 00:00 to Sunday 24:00 in this
+// zone (the owner's decision), whatever the database session's zone is.
+export const WEEK_TIME_ZONE = 'Asia/Tashkent'
+
+// The Monday of the week a moment falls in. AT TIME ZONE turns the moment into
+// that zone's wall clock before date_trunc sees it.
+const weekOf = (moment) => `date_trunc('week', ${moment} AT TIME ZONE '${WEEK_TIME_ZONE}')::date`
+
+// A load belongs to the week it was BOOKED.
+const BOOKED_WEEK = weekOf('p.booked_at')
 
 const OWNED_LOADS = `
   FROM load_postings p
@@ -15,8 +22,9 @@ const OWNED_LOADS = `
  WHERE p.booked_by_user_id IS NOT NULL
    AND l.status <> 'cancelled'`
 
+// $1 = the moment to call "now", or NULL for the database's clock.
 export const CURRENT_WEEK_SQL = `
-  SELECT to_char(date_trunc('week', sim_today()::timestamp), 'YYYY-MM-DD') AS start`
+  SELECT to_char(${weekOf('coalesce($1::timestamptz, now())')}, 'YYYY-MM-DD') AS start`
 
 // One row per owned load of the week ($1 = Monday), with the costs finance
 // ties to that load. A cost with no record stays NULL, never 0. Ledger

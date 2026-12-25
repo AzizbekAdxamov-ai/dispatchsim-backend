@@ -64,8 +64,7 @@ function headerRow(sheet, rowNumber, headers) {
 
 function addSummary(workbook, sheet) {
   const page = workbook.addWorksheet('Weekly sheet')
-  const range = sheet.week ? ` ${sheet.week.start} to ${sheet.week.end}` : ''
-  page.getCell('A1').value = `Weekly sheet${range}`
+  page.getCell('A1').value = `Weekly sheet ${sheet.week.start} to ${sheet.week.end} (Mon-Sun, Tashkent time)`
   page.getCell('A1').font = { bold: true, size: 14 }
   const names = (keys) => keys.map((key) => COST_LABELS[key]).join(', ')
   page.getCell('A2').value = `Costs included: ${names(sheet.costs.included)}. `
