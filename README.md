@@ -159,6 +159,7 @@ consuming an attempt against) a real registration.
 | Method | Path                    | Auth                  | Body / Query                                                          | Success response |
 |--------|-------------------------|------------------------|--------------------------------------------------------------------------|-------------------|
 | GET    | `/health`               | none                   | —                                                                          | `200 { ok: true }` |
+| GET    | `/auth/registration`    | none                   | —                                                                          | `200 { inviteRequired }` |
 | POST   | `/auth/register`        | none (rate-limited)    | `{ name, company, email, password, invite? }`                             | `201 { token, user }` |
 | POST   | `/auth/login`           | none (rate-limited)    | `{ email, password }`                                                      | `200 { token, user }` |
 | GET    | `/auth/me`              | Bearer token            | —                                                                            | `200` user |

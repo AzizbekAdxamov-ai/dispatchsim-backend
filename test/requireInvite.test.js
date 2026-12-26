@@ -76,4 +76,23 @@ test('off (default): register without an invite behaves as before', async () => 
   assert.equal(connects, 1)
 })
 
+for (const [label, required] of [['on', true], ['off', false]]) {
+  test(`${label}: GET /auth/registration says so, uncached, without the database`, async () => {
+    config.requireInvite = required
+    await globalLimiter.resetKey('127.0.0.1')
+    const server = app.listen(0, '127.0.0.1')
+    await new Promise((r) => server.once('listening', r))
+    try {
+      // No Authorization header: the route is public.
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/auth/registration`)
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('cache-control'), 'no-store')
+      assert.deepEqual(await res.json(), { inviteRequired: required })
+      assert.equal(connects, 0)
+    } finally {
+      await new Promise((r) => server.close(r))
+    }
+  })
+}
+
 test('restore', () => { pool.connect = realConnect })

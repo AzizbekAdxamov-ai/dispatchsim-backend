@@ -7,6 +7,9 @@ import * as authController from './auth.controller.js'
 
 const router = Router()
 
+// Public and database-free: the sign-up page needs to know whether an invite
+// is mandatory before anyone has an account.
+router.get('/registration', authController.registration)
 router.post('/register', registerLimiter, authController.register)
 router.post('/login', authLimiter, authController.login)
 // No rate limiter here: this is an authenticated read, not a credential

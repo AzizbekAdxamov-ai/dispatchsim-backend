@@ -7,8 +7,15 @@
 // (unlike Express 4), so a thrown ZodError from `schema.parse(...)` or an
 // AppError from the service reaches errorHandler without any try/catch here.
 
+import config from '../../config.js'
 import { registerSchema, loginSchema, activeRoleSchema, changePasswordSchema } from './auth.schemas.js'
 import * as authService from './auth.service.js'
+
+// no-store so a flipped REQUIRE_INVITE is never served stale from a cache.
+export async function registration(req, res) {
+  res.set('Cache-Control', 'no-store')
+  res.status(200).json({ inviteRequired: config.requireInvite })
+}
 
 export async function register(req, res) {
   const input = registerSchema.parse(req.body)
