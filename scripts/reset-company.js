@@ -48,6 +48,12 @@ const CONFIRM = process.argv.includes('--confirm')
 // A named DELETE is a promise this script makes itself; CASCADE is a
 // promise some migration made, possibly years ago, possibly not again.
 const WIPE = [
+  // weekly_sheet_* (080): hand corrections to the company's weekly sheet and
+  // their history. They describe this company's weeks, but their only foreign
+  // keys point at users, so neither the walk nor a cascade would reach them.
+  ['weekly_sheet_overrides', 'DELETE FROM weekly_sheet_overrides'],
+  ['weekly_sheet_edits',     'DELETE FROM weekly_sheet_edits'],
+
   // Chat: messages before conversations, conversations before the driver.
   ['driver_messages',      'DELETE FROM driver_messages'],
   ['driver_conversations', 'DELETE FROM driver_conversations'],

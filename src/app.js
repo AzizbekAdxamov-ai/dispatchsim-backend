@@ -30,6 +30,7 @@ import complianceRoutes from './modules/compliance/compliance.routes.js'
 import tripsRoutes from './modules/trips/trips.routes.js'
 import academyRoutes from './modules/academy/academy.routes.js'
 import voiceRoutes from './modules/voice/voice.routes.js'
+import weeklySheetRoutes from './modules/weeklySheet/weeklySheet.routes.js'
 import { opsLimiter, globalLimiter } from './middleware/rateLimit.js'
 import { notFound } from './middleware/notFound.js'
 import { errorHandler } from './middleware/errorHandler.js'
@@ -115,6 +116,7 @@ app.use('/documents', documentsRoutes)
 app.use('/facilities', facilitiesRoutes)
 app.use('/compliance', complianceRoutes)
 app.use('/trips', tripsRoutes)
+app.use('/weekly-sheet', weeklySheetRoutes)
 app.use('/academy', academyRoutes)
 // Optional spoken broker lines: mounted either way, and the router itself
 // answers 404 while BROKER_VOICE_ENABLED is off.

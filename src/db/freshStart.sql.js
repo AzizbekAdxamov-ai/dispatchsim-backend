@@ -66,6 +66,9 @@ export const RELEASE = [
 // COLUMNS (odometer, fuel, tires -- facts about it) while its history
 // (the tables above) goes like everyone else's.
 export const WIPE = [
+  // The weekly sheet's hand corrections (080) belong to the work being wiped.
+  ['weekly_sheet_overrides', 'DELETE FROM weekly_sheet_overrides', 'none'],
+  ['weekly_sheet_edits',     'DELETE FROM weekly_sheet_edits',     'none'],
   ['driver_messages',      'DELETE FROM driver_messages',              'none'],
   ['driver_conversations', 'DELETE FROM driver_conversations',         'none'],
   ['broker_messages',      'DELETE FROM broker_messages',              'none'],
