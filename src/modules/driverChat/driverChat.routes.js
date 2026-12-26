@@ -7,9 +7,8 @@ import * as controller from './driverChat.controller.js'
 
 const router = Router()
 
-// Every role. A finance user who has just seen three drivers waiting on
-// pay should be able to read what those drivers actually said about it.
-router.use(requireAuth, requireRole())
+// Dispatcher only, like /broker-chat.
+router.use(requireAuth, requireRole('dispatcher'))
 
 router.get('/', controller.listThreads)
 router.post('/', controller.open)
