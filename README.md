@@ -42,7 +42,7 @@ never contain a real secret committed to version control.
 | `JWT_SECRET`      | yes      | —                                | Min 32 chars. Keep this secret.          |
 | `JWT_EXPIRES_IN`  | no       | `24h`                            | e.g. `1h`, `7d`                          |
 | `PORT`            | no       | `4000`                           | Positive integer                         |
-| `CORS_ORIGIN`     | no       | `http://localhost:5173`          | Allowed frontend origin                  |
+| `CORS_ORIGIN`     | no       | `http://localhost:5173`          | Comma-separated list of allowed frontend origins (bare `http(s)` origins, no `*`), e.g. `https://www.grossmasters.com,https://dispatchsim-frontend.vercel.app` |
 | `NODE_ENV`        | no       | `development`                    | `production` hides error `details`       |
 | `DEFAULT_ROLE`    | no       | *(blank → new accounts start with no roles)* | One of the four role keys, or blank. Grants that ONE role automatically at registration (as a starting **role in the granted set**, not a raw column write) when the signup did not use an invite code. An invite code's own roles always take priority over this when both apply. |
 

@@ -28,7 +28,7 @@ uchun yozilgan — izohida turibdi: *"`x-ops-secret` for an external scheduler"*
 ```
 DATABASE_URL=<Neon yoki boshqa hostdagi postgres URL>
 JWT_SECRET=<uzun tasodifiy satr>
-CORS_ORIGIN=<frontend manzili, masalan https://dispatchsim.vercel.app>
+CORS_ORIGIN=<frontend manzillari vergul bilan, masalan https://www.grossmasters.com,https://dispatchsim-frontend.vercel.app>
 NODE_ENV=production
 
 OPS_TICK_SECRET=<uzun tasodifiy satr — tick va refresh uchun>

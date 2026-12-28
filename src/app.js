@@ -68,15 +68,16 @@ app.use(helmet({
 // the API running?" while the API was answering /health perfectly well.
 // An error that names the wrong cause costs more than the bug it reports.
 //
-// Production is unchanged: one origin, from CORS_ORIGIN, and no wildcard.
+// Production allows only the origins listed in CORS_ORIGIN, each matched
+// exactly, and no wildcard.
 // A localhost origin is only reachable from the developer's own machine,
 // so widening it there grants nobody anything they did not already have.
 const LOCALHOST_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
 
 app.use(cors({
   origin: config.isProd
-    ? config.corsOrigin
-    : (origin, cb) => cb(null, !origin || origin === config.corsOrigin || LOCALHOST_ORIGIN.test(origin)),
+    ? config.corsOrigins
+    : (origin, cb) => cb(null, !origin || config.corsOrigins.includes(origin) || LOCALHOST_ORIGIN.test(origin)),
 }))
 
 // The bot process (src/bot, `npm run bot`) reaches the chat logic as a

@@ -4,6 +4,7 @@
 
 import 'dotenv/config'
 import { ROLE_KEYS } from './constants/roles.js'
+import { parseCorsOrigins } from './constants/corsOrigins.js'
 
 const errors = []
 
@@ -218,6 +219,15 @@ if (chatDriverVision !== 'on' && chatDriverVision !== 'off') {
 const chatDriverFallbackModel = (process.env.CHAT_DRIVER_FALLBACK_MODEL ?? '').trim()
 const chatBrokerFallbackModel = (process.env.CHAT_BROKER_FALLBACK_MODEL ?? '').trim()
 
+// CORS_ORIGIN: the frontend addresses the API answers, comma-separated
+// (src/constants/corsOrigins.js). Blank means the local Vite server. A
+// wildcard or a malformed entry stops the app rather than leaving an origin
+// the browser can never match.
+const { origins: corsOrigins, invalid: badOrigins } = parseCorsOrigins(process.env.CORS_ORIGIN)
+if (badOrigins.length > 0) {
+  errors.push(`CORS_ORIGIN must be a comma-separated list of http(s) origins with no path and no '*' (got: ${badOrigins.join(', ')})`)
+}
+
 if (errors.length > 0) {
   console.error('Invalid configuration:')
   for (const message of errors) {
@@ -228,7 +238,6 @@ if (errors.length > 0) {
 }
 
 const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '24h'
-const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173'
 const nodeEnv = process.env.NODE_ENV || 'development'
 const isProd = nodeEnv === 'production'
 
@@ -260,7 +269,7 @@ export default {
   jwtSecret,
   jwtExpiresIn,
   port,
-  corsOrigin,
+  corsOrigins,
   isProd,
   defaultRole,
   requireInvite,
